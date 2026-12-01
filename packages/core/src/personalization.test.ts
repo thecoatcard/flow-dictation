@@ -97,3 +97,15 @@ function exportRest(c: FlowConfig) {
   delete rest.version;
   return rest;
 }
+
+describe('system prompt size', () => {
+  it('keeps a huge dictionary and style under the 8 KiB gateway limit', async () => {
+    const { buildSystemPrompt } = await import('./prompt');
+    const c = defaultConfig();
+    c.dictionary = Array.from({ length: 3000 }, (_, i) => ({ term: `Term${i}`, hint: 'x'.repeat(20) }));
+    c.style = 'y'.repeat(20000);
+    const out = buildSystemPrompt(c, 'casual', { app: 'a', title: 'b' });
+    expect(Buffer.byteLength(out, 'utf8')).toBeLessThan(8 * 1024);
+    expect(out).toContain('Term0');
+  });
+});

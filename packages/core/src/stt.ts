@@ -1,4 +1,14 @@
-import { GoogleGenAI, Modality, type LiveServerMessage } from '@google/genai';
+/** Minimal shape of a Live server message (transcription events only). */
+export interface LiveServerMessage {
+  serverContent?: {
+    inputTranscription?: { text?: string; finished?: boolean };
+    interimInputTranscription?: { text?: string };
+    turnComplete?: boolean;
+    generationComplete?: boolean;
+    [key: string]: unknown;
+  };
+  [key: string]: unknown;
+}
 
 export const STT_MIME = 'audio/pcm;rate=16000';
 
@@ -40,24 +50,6 @@ function describe(e: unknown): string {
     if (parts.length) return parts.map(String).join(' ');
   }
   return e === undefined ? '' : String(e);
-}
-
-export function geminiLiveConnect(
-  apiKey: string,
-  model: string,
-  vocabulary: string[] = [],
-): LiveConnect {
-  // The SDK defaults to API v1, but Live (and these models) are served on v1beta: v1 gives a 404.
-  const ai = new GoogleGenAI({ apiKey, httpOptions: { apiVersion: 'v1beta' } });
-  return (h) =>
-    ai.live.connect({
-      model,
-      config: {
-        responseModalities: [Modality.TEXT],
-        inputAudioTranscription: vocabulary.length ? { customVocabulary: vocabulary } : {},
-      },
-      callbacks: { onmessage: h.onmessage, onerror: h.onerror, onclose: (e) => h.onclose(e) },
-    });
 }
 
 export interface SttOptions {

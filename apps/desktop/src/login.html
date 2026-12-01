@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'"
+    />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Sign in to Flow</title>
+    <link rel="stylesheet" href="theme.css" />
+    <link rel="stylesheet" href="login.css" />
+  </head>
+  <body>
+    <main class="stage">
+      <div class="glow" aria-hidden="true"></div>
+
+      <div class="brand">
+        <div class="mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3z" />
+            <path d="M19 11a7 7 0 0 1-14 0M12 18v3" />
+          </svg>
+        </div>
+        <div class="wordmark">AiMagic <span>Flow</span></div>
+      </div>
+
+      <section class="card" aria-labelledby="title">
+        <h1 id="title">Sign in</h1>
+        <p class="subtitle" id="subtitle">Enter your email and we will send you a one-time code.</p>
+
+        <form id="form" novalidate autocomplete="on">
+          <div id="step-email" class="step">
+            <label for="email">Email address</label>
+            <input
+              id="email"
+              name="email"
+              type="email"
+              inputmode="email"
+              autocomplete="email"
+              placeholder="you@example.com"
+              spellcheck="false"
+              autofocus
+            />
+            <p class="helper">New here? We create your account automatically.</p>
+          </div>
+
+          <div id="step-code" class="step" hidden>
+            <label for="otp">6-digit code</label>
+            <input
+              id="otp"
+              name="otp"
+              class="code"
+              type="text"
+              inputmode="numeric"
+              pattern="[0-9]*"
+              maxlength="6"
+              autocomplete="one-time-code"
+              placeholder="000000"
+              aria-describedby="sent-to"
+            />
+            <p class="helper" id="sent-to"></p>
+
+            <details class="referral">
+              <summary>Have a referral code?</summary>
+              <label for="referral" class="sr-only">Referral code</label>
+              <input id="referral" name="referral" type="text" maxlength="64" autocomplete="off" spellcheck="false" placeholder="Referral code" />
+            </details>
+
+            <div class="links">
+              <button type="button" id="resend" class="link" disabled>Resend code</button>
+              <button type="button" id="change" class="link">Use a different email</button>
+            </div>
+          </div>
+
+          <p id="error" class="error" role="alert" hidden></p>
+
+          <button type="submit" id="submit" class="primary">
+            <span class="spinner" aria-hidden="true"></span>
+            <span id="submit-label">Continue with email</span>
+          </button>
+        </form>
+      </section>
+
+      <p class="foot">Your session is stored encrypted on this device.</p>
+    </main>
+    <script src="login.js"></script>
+  </body>
+</html>

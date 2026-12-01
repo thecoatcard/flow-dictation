@@ -1,7 +1,7 @@
 import type { CleanupClient } from './cleanup';
 import { repairSentenceBoundary, resolveTimeBacktrack } from './backtrack';
 import { type FlowConfig, resolveTone } from './config';
-import { classifyError } from './errors';
+import { classifyError, friendlyMessage } from './errors';
 import { isClearAlready } from './fastpath';
 import { escapeHtml, hasMarkup, markdownToHtml, markdownToPlain } from './format';
 import { guardOutput, stripNoiseTags } from './guard';
@@ -20,7 +20,7 @@ import {
 } from './segments';
 
 export type PipelineResult =
-  | { kind: 'insert'; text: string; /** Rich version with bold, lists and paragraphs, when there is formatting to keep. */ html?: string; pressEnter?: boolean }
+  | { kind: 'insert'; text: string; /** Set when cleanup failed for a reason the user can act on; the raw text was inserted. */ warning?: string; /** Rich version with bold, lists and paragraphs, when there is formatting to keep. */ html?: string; pressEnter?: boolean }
   | { kind: 'command'; command: Command };
 
 export interface PipelineOptions {
@@ -31,6 +31,10 @@ export interface PipelineOptions {
   context?: PromptContext;
   /** Per-request cleanup budget; on expiry the raw text is used. */
   timeoutMs?: number;
+  /** True while the backend may be cold starting, so the first request gets a longer budget. */
+  isWarming?: () => boolean;
+  /** Pause before the retry. Defaults to a random 300 to 800 ms. */
+  retryDelayMs?: number;
   /** Called when cleanup failed and the raw text was used instead. */
   onError?: (e: unknown) => void;
 }
@@ -46,32 +50,50 @@ export function cleanupTimeoutMs(text: string, translating = false): number {
   return (translating ? 6000 : 4000) + Math.min(6000, text.length * 4);
 }
 
+/** Longest first-request budget while the backend may still be cold starting. */
+const WARMING_BUDGET_MS = 25_000;
+
 async function cleanOne(text: string, system: string, o: PipelineOptions): Promise<string> {
-  const ctl = new AbortController();
-  const timer = setTimeout(() => ctl.abort(), o.timeoutMs ?? cleanupTimeoutMs(text, !!o.config.outputLanguage));
-  try {
-    // One quick retry for transient failures; key and quota errors would only repeat.
-    for (let attempt = 0; ; attempt++) {
-      try {
-        const out = await o.client.generate(system, buildUserMessage(text), ctl.signal);
-        return guardOutput(text, out);
-      } catch (e) {
-        const kind = classifyError(e);
-        if (attempt === 1 || ctl.signal.aborted || kind === 'bad-key' || kind === 'quota') throw e;
+  const base = o.timeoutMs ?? cleanupTimeoutMs(text, !!o.config.outputLanguage);
+  const budget = () => (o.isWarming?.() ? Math.max(base, WARMING_BUDGET_MS) : base);
+  // One retry for transient failures, with a fresh budget after a short pause; key and quota errors would only repeat.
+  for (let attempt = 0; ; attempt++) {
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), budget());
+    try {
+      const out = await o.client.generate(system, buildUserMessage(text), ctl.signal);
+      return guardOutput(text, out);
+    } catch (e) {
+      const kind = classifyError(e);
+      if (
+        attempt === 1 ||
+        kind === 'bad-key' ||
+        kind === 'quota' ||
+        (e as { outcomeUnknown?: boolean })?.outcomeUnknown
+      ) {
+        o.onError?.(e);
+        return text.trim(); // failure policy: raw transcript beats nothing
       }
+    } finally {
+      clearTimeout(timer);
     }
-  } catch (e) {
-    o.onError?.(e);
-    return text.trim(); // failure policy: raw transcript beats nothing
-  } finally {
-    clearTimeout(timer);
+    await new Promise((r) => setTimeout(r, o.retryDelayMs ?? 300 + Math.random() * 500));
   }
 }
 
 export async function processTranscript(
   transcript: string,
-  o: PipelineOptions,
+  opts: PipelineOptions,
 ): Promise<PipelineResult> {
+  // Remember the first failure the user can act on (sign in, rate limit, service down) to show it with the raw text.
+  let warning: string | undefined;
+  const o: PipelineOptions = {
+    ...opts,
+    onError: (e) => {
+      if (classifyError(e) !== 'network' && classifyError(e) !== 'other') warning ??= friendlyMessage(e);
+      opts.onError?.(e);
+    },
+  };
   transcript = stripNoiseTags(transcript);
   const command = detectCommand(transcript);
   if (command) return { kind: 'command', command };
@@ -82,6 +104,7 @@ export async function processTranscript(
     kind: 'insert',
     text,
     ...(html ? { html } : {}),
+    ...(warning ? { warning } : {}),
     ...(enter ? { pressEnter: true } : {}),
   });
 

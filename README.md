@@ -122,3 +122,10 @@ More detail on choices: [docs/decisions.md](docs/decisions.md). [Cleanup behavio
 ## License and contributing
 
 Flow is released under the [MIT License](LICENSE). Contributions are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md), the [Code of Conduct](CODE_OF_CONDUCT.md) and the [security policy](SECURITY.md).
+
+## Project documentation
+
+- [Deployment and release checklist](docs/DEPLOYMENT.md)
+- [Privacy and data handling](docs/PRIVACY.md)
+- [Support](SUPPORT.md)
+- [Third-party software and licenses](THIRD_PARTY_NOTICES.md)

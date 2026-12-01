@@ -19,7 +19,16 @@ describe('classifyError', () => {
   });
 
   it('gives a message for each kind', () => {
-    expect(friendlyMessage(new Error('RESOURCE_EXHAUSTED'))).toMatch(/quota/i);
+    expect(friendlyMessage(new Error('RESOURCE_EXHAUSTED'))).toMatch(/rate limit/i);
+  });
+
+  it('branches on gateway status and timeouts', () => {
+    const st = (status: number) => Object.assign(new Error('x'), { status });
+    expect(friendlyMessage(st(401))).toMatch(/sign in again/i);
+    expect(friendlyMessage(st(403))).toMatch(/sign in again/i);
+    expect(friendlyMessage(st(429))).toBe('Rate limit, retry shortly.');
+    expect(friendlyMessage(st(503))).toMatch(/waking up or unavailable/);
+    expect(classifyError(Object.assign(new Error('t'), { name: 'TimeoutError' }))).toBe('unavailable');
   });
 });
 
@@ -51,9 +60,35 @@ describe('cleanup retry', () => {
       client: badKey,
       onError: (e) => errs.push(e),
     });
-    expect(r).toEqual({ kind: 'insert', text: 'hello' });
+    expect(r).toMatchObject({ kind: 'insert', text: 'hello', warning: 'Session expired. Please sign in again.' });
     expect(n).toBe(1);
     expect(errs).toHaveLength(1);
+  });
+});
+
+describe('cold backend', () => {
+  it('retries a timeout with a fresh budget and surfaces a warning when raw text is used', async () => {
+    let calls = 0;
+    const slowThenOk = {
+      generate: (_s: string, _u: string, signal?: AbortSignal) => {
+        if (calls++ > 0) return Promise.resolve('Hello.');
+        return new Promise<string>((_, rej) =>
+          signal!.addEventListener('abort', () => rej(Object.assign(new Error('aborted'), { name: 'AbortError' }))),
+        );
+      },
+    };
+    const r = await processTranscript('hello', {
+      config: defaultConfig(),
+      client: slowThenOk,
+      timeoutMs: 20,
+      retryDelayMs: 1,
+    });
+    expect(r).toEqual({ kind: 'insert', text: 'Hello.' });
+    expect(calls).toBe(2);
+
+    const down = { generate: async () => { throw Object.assign(new Error('x'), { status: 503 }); } };
+    const raw = await processTranscript('hello', { config: defaultConfig(), client: down, retryDelayMs: 1 });
+    expect(raw).toMatchObject({ kind: 'insert', text: 'hello', warning: expect.stringMatching(/unavailable/) });
   });
 });
 

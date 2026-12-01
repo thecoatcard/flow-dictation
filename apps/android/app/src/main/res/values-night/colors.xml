@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- AiMagic web tokens (AiMagicFrontend globals.css, HSL) as Android colors. Dark theme. -->
+<resources>
+    <color name="ds_background">#05080F</color>
+    <color name="ds_card">#080C16</color>
+    <color name="ds_popover">#090E1A</color>
+    <color name="ds_foreground">#F8FAFC</color>
+    <color name="ds_primary">#3C83F6</color>
+    <color name="ds_primary_foreground">#070A13</color>
+    <color name="ds_primary_glow">#2463EB</color>
+    <color name="ds_secondary">#1F252E</color>
+    <color name="ds_secondary_foreground">#F8FAFC</color>
+    <color name="ds_muted">#191D24</color>
+    <color name="ds_muted_foreground">#94A3B8</color>
+    <color name="ds_accent">#252C37</color>
+    <color name="ds_accent_foreground">#F8FAFC</color>
+    <color name="ds_destructive">#7C1D1D</color>
+    <color name="ds_destructive_foreground">#F8FAFC</color>
+    <color name="ds_success">#21C45D</color>
+    <color name="ds_success_foreground">#FFFFFF</color>
+    <color name="ds_warning">#F59F0A</color>
+    <color name="ds_warning_foreground">#0D0D0D</color>
+    <color name="ds_info">#0DA2E7</color>
+    <color name="ds_info_foreground">#0D0D0D</color>
+    <color name="ds_border">#252C37</color>
+    <color name="ds_input">#252C37</color>
+    <color name="ds_ring">#1D4FD7</color>
+    <color name="ds_error_text">#FCA5A5</color>
+    <color name="ds_shadow">#4D3C83F6</color>
+    <color name="ds_scrim">#B3000000</color>
+    <color name="ds_success_text">#4ADE80</color>
+    <color name="ds_warning_text">#FBBF24</color>
+</resources>

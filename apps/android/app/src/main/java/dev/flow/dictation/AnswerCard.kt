@@ -3,7 +3,6 @@ package dev.flow.dictation
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.Typeface
@@ -51,12 +50,14 @@ class AnswerCard(
     companion object {
         private const val SHOW_MS = 8_000L // an answer fades by itself after this long if nobody is touching it
         private const val AFTER_TOUCH_MS = 5_000L // and this long after the last touch
-        private val SURFACE = Color.rgb(24, 24, 27)
-        private val EDGE = Color.argb(190, 140, 155, 255)
-        private val ACCENT = Color.rgb(140, 155, 255)
-        private val OK = Color.rgb(95, 208, 162)
-        private val RED = Color.rgb(255, 107, 90)
     }
+
+    private val SURFACE get() = context.getColor(R.color.ds_popover)
+    private val EDGE get() = context.getColor(R.color.ds_border)
+    private val ACCENT get() = context.getColor(R.color.ds_primary)
+    private val OK get() = context.getColor(R.color.ds_success_text)
+    private val TEXT get() = context.getColor(R.color.ds_foreground)
+    private val MUTED get() = context.getColor(R.color.ds_muted_foreground)
 
     /** An answer from Ask. */
     fun show(answer: String) {
@@ -69,7 +70,7 @@ class AnswerCard(
             if (hasCode) minimumWidth = maxWidth
             parts.forEach { part ->
                 addView(when (part) {
-                    is Answer.Part.Text -> text(part.text, 14.5f, Color.WHITE).apply {
+                    is Answer.Part.Text -> text(part.text, 14.5f, TEXT).apply {
                         this.maxWidth = maxWidth
                         setTextIsSelectable(true)
                     }
@@ -84,7 +85,7 @@ class AnswerCard(
                 .setPrimaryClip(ClipData.newPlainText("Flow answer", answer))
             view.setImageResource(R.drawable.ic_done)
             view.setColorFilter(OK)
-            handler.postDelayed({ view.setImageResource(R.drawable.ic_copy); view.setColorFilter(Color.WHITE) }, 1200)
+            handler.postDelayed({ view.setImageResource(R.drawable.ic_copy); view.setColorFilter(TEXT) }, 1200)
         }
         val speakButton = tool(R.drawable.ic_volume, "Read the answer aloud") { view ->
             if (speaking) {
@@ -96,7 +97,7 @@ class AnswerCard(
                 speaker.speak(Answer.spokenText(answer)) {
                     speaking = false
                     view.setImageResource(R.drawable.ic_volume)
-                    view.setColorFilter(Color.WHITE)
+                    view.setColorFilter(TEXT)
                     arm(AFTER_TOUCH_MS)
                 }
             }
@@ -114,8 +115,8 @@ class AnswerCard(
      * the user chooses one. [total] is how many are waiting, so "1 of 3" tells them more are queued.
      */
     fun showReminder(text: String, meta: String, total: Int, onDone: () -> Unit, onSnooze: () -> Unit) {
-        val metaView = text(if (total > 1) "$meta · 1 of $total" else meta, 12f, Color.argb(150, 238, 240, 243))
-        val body = text(text, 15f, Color.WHITE).apply {
+        val metaView = text(if (total > 1) "$meta · 1 of $total" else meta, 12f, MUTED)
+        val body = text(text, 15f, TEXT).apply {
             maxWidth = (context.resources.displayMetrics.widthPixels * 0.72f).toInt()
         }
         val column = LinearLayout(context).apply {
@@ -268,27 +269,27 @@ class AnswerCard(
             text = "Copy"
             textSize = 12f
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.WHITE)
+            setTextColor(TEXT)
             setPadding(10.dp, 5.dp, 10.dp, 5.dp)
-            background = GradientDrawable().apply { setColor(Color.argb(24, 255, 255, 255)); cornerRadius = 8.dp.toFloat() }
+            background = GradientDrawable().apply { setColor(context.getColor(R.color.ds_card)); cornerRadius = 8.dp.toFloat() }
             contentDescription = "Copy the ${lang.ifEmpty { "code" }} code"
             setOnClickListener {
                 (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
                     .setPrimaryClip(ClipData.newPlainText("Flow code", code))
                 text = "Copied"
                 setTextColor(OK)
-                handler.postDelayed({ text = "Copy"; setTextColor(Color.WHITE) }, 1400)
+                handler.postDelayed({ text = "Copy"; setTextColor(TEXT) }, 1400)
             }
         }
         val head = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(12.dp, 4.dp, 4.dp, 4.dp)
-            setBackgroundColor(Color.argb(14, 255, 255, 255))
+            setBackgroundColor(context.getColor(R.color.ds_accent))
             addView(TextView(context).apply {
                 text = lang.ifEmpty { "code" }.lowercase()
                 textSize = 11.5f
-                setTextColor(Color.argb(170, 238, 240, 243))
+                setTextColor(MUTED)
             }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
             addView(copy)
         }
@@ -296,7 +297,7 @@ class AnswerCard(
             text = code
             typeface = Typeface.MONOSPACE
             textSize = 12.5f
-            setTextColor(Color.WHITE)
+            setTextColor(TEXT)
             setPadding(12.dp, 10.dp, 12.dp, 10.dp)
             setHorizontallyScrolling(true)
         }
@@ -306,7 +307,11 @@ class AnswerCard(
         }
         return LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            background = GradientDrawable().apply { setColor(Color.argb(72, 0, 0, 0)); cornerRadius = 10.dp.toFloat() }
+            background = GradientDrawable().apply {
+                setColor(context.getColor(R.color.ds_muted))
+                cornerRadius = 10.dp.toFloat()
+                setStroke(1.dp, EDGE)
+            }
             clipToOutline = true
             addView(head, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
             addView(sideways, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
@@ -381,9 +386,9 @@ class AnswerCard(
         text = label
         isAllCaps = false
         textSize = 13f
-        setTextColor(if (filled) Color.rgb(20, 22, 26) else Color.WHITE)
+        setTextColor(if (filled) context.getColor(R.color.ds_primary_foreground) else TEXT)
         background = GradientDrawable().apply {
-            setColor(if (filled) OK else Color.argb(26, 255, 255, 255))
+            setColor(if (filled) ACCENT else context.getColor(R.color.ds_muted))
             cornerRadius = 18.dp.toFloat()
         }
         minHeight = 0
@@ -395,7 +400,7 @@ class AnswerCard(
 
     private fun tool(icon: Int, description: String, onClick: (ImageView) -> Unit) = ImageView(context).apply {
         setImageResource(icon)
-        setColorFilter(Color.WHITE)
+        setColorFilter(TEXT)
         alpha = 0.8f
         contentDescription = description
         setPadding(7.dp, 7.dp, 7.dp, 7.dp)

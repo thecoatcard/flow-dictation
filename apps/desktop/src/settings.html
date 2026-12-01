@@ -8,7 +8,7 @@
     />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Flow settings</title>
-    <link rel="stylesheet" href="ui.css" />
+    <link rel="stylesheet" href="theme.css" />
     <link rel="stylesheet" href="settings.css" />
   </head>
   <body>
@@ -52,34 +52,43 @@
             <ol id="guidesteps"></ol>
           </section>
 
-          <h2>Google connection</h2>
+          <h2>AiMagic account</h2>
           <div class="rows">
             <div class="row stack">
               <div>
-                <div class="t">Google API key</div>
-                <div class="d">Encrypted on this PC. It is never written to the settings file.</div>
+                <div class="t">Sign in</div>
+                <div class="d">
+                  Flow uses your AiMagic account for AI features. Your login is encrypted on this PC.
+                </div>
               </div>
-              <div class="ctl">
+              <div class="ctl" id="signin-form">
                 <input
-                  id="key"
-                  class="key"
-                  type="password"
-                  autocomplete="off"
+                  id="acct-email"
+                  type="email"
+                  autocomplete="email"
                   spellcheck="false"
-                  placeholder="Paste a key to replace it"
-                  aria-label="Google API key"
+                  placeholder="you@example.com"
+                  aria-label="Email address"
                 />
-                <button class="btn quiet" id="showkey" type="button" aria-pressed="false">
-                  Show
-                </button>
-                <button class="btn primary" id="savekey" type="button">Save key</button>
+                <button class="btn" id="sendotp" type="button">Send code</button>
+                <input
+                  id="acct-otp"
+                  type="text"
+                  inputmode="numeric"
+                  autocomplete="one-time-code"
+                  maxlength="8"
+                  placeholder="Code"
+                  style="width: 90px"
+                  aria-label="Sign-in code"
+                />
+                <button class="btn primary" id="verifyotp" type="button">Sign in</button>
               </div>
               <div class="ctl">
                 <span class="chip" id="keychip"
                   ><span class="dot"></span><span id="keychiptext">Checking…</span></span
                 >
-                <button class="btn" id="testkey" type="button">Test key</button>
-                <button class="btn quiet" id="clearkey" type="button">Remove</button>
+                <button class="btn" id="testkey" type="button">Test connection</button>
+                <button class="btn quiet" id="signout" type="button">Sign out</button>
               </div>
               <div class="msg" id="keymsg" role="status"></div>
             </div>
@@ -235,7 +244,7 @@
                 <div class="d">
                   Tells the cleanup model the title of the window you are typing into, such as an
                   email subject or a chat name, so names come out spelled right. It is sent to
-                  Google with your words and used for nothing else.
+                  AiMagic with your words and used for nothing else.
                 </div>
               </div>
               <div class="ctl">
@@ -440,7 +449,7 @@
           <h2>Learn it from your writing</h2>
           <p class="hint">
             Paste two or three pieces of your own writing, separated by a blank line. Flow sends
-            them to Google once to draft the paragraph above, then forgets them.
+            them to AiMagic once to draft the paragraph above, then forgets them.
           </p>
           <textarea id="samples" rows="7" aria-label="Writing samples"></textarea>
           <div class="adder">
@@ -467,6 +476,16 @@
             <p class="cost-key hint"><span id="u-stt"></span><span id="u-cleanup"></span></p>
             <p class="hint" id="u-detail"></p>
           </div>
+          <h2>Your AiMagic usage</h2>
+          <p class="hint">Tracked by the server. Sign in to see it.</p>
+          <div class="stats" id="gw-usage" hidden>
+            <div class="stat"><b id="g-req">0</b><span>requests</span></div>
+            <div class="stat"><b id="g-in">0</b><span>input tokens</span></div>
+            <div class="stat"><b id="g-out">0</b><span>output tokens</span></div>
+          </div>
+          <p class="hint" id="g-note"></p>
+          <p class="msg" id="gw-usage-status" role="status"></p>
+
           <h2>Price settings</h2>
           <div class="rows">
             <div class="row">
@@ -544,7 +563,7 @@
                 <div class="t">Let Ask read my notes and reminders</div>
                 <div class="d">
                   So it can answer “what is my locker code” or “what reminders do I have”. When this
-                  is on, your saved notes and reminders are sent to Google with each Ask question.
+                  is on, your saved notes and reminders are sent to AiMagic with each Ask question.
                   When it is off, only the question is sent, but saving notes and reminders still
                   works.
                 </div>

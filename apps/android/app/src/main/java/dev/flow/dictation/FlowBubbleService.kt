@@ -13,7 +13,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
-import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
 import android.net.ConnectivityManager
@@ -51,6 +50,8 @@ import java.util.ArrayDeque
 class FlowBubbleService : Service() {
     companion object {
         const val ACTION_STOP = "dev.flow.dictation.STOP_BUBBLE"
+        /** Audio kept while the live socket is still connecting. A cold backend can take many seconds, so this is generous. */
+        const val MAX_PRE_READY_CHUNKS = 300
         @Volatile var active: FlowBubbleService? = null
             private set
 
@@ -68,11 +69,12 @@ class FlowBubbleService : Service() {
             FlowSettings(context).bubbleEnabled = false
             context.stopService(Intent(context, FlowBubbleService::class.java))
         }
-        private val SURFACE = Color.rgb(24, 24, 27)
-        private val ACCENT = Color.rgb(140, 155, 255)
-        private val EDGE = Color.argb(190, 140, 155, 255)
-        private val RED = Color.rgb(255, 107, 90)
     }
+
+    private val SURFACE get() = getColor(R.color.ds_popover)
+    private val ACCENT get() = getColor(R.color.ds_primary)
+    private val EDGE get() = getColor(R.color.ds_border)
+    private val RED get() = getColor(R.color.ds_error_text)
 
     private enum class State { IDLE, CONNECTING, LISTENING, PROCESSING }
 
@@ -92,6 +94,16 @@ class FlowBubbleService : Service() {
             scope.launch { checkForUpdate() }
             handler.postDelayed(this, 24 * 60 * 60 * 1000L) // once a day, no wake locks
         }
+    }
+    /** Wakes the free-tier backend now and every 10 minutes while Flow runs. Failures are ignored. */
+    private val warmUp = object : Runnable {
+        override fun run() {
+            pingBackend()
+            handler.postDelayed(this, 10 * 60 * 1000L)
+        }
+    }
+    private fun pingBackend() {
+        settings.gatewayCredentials()?.let { BackendWarmer.ping(it.baseUrl) }
     }
     @Volatile private var meter = SpeechMeter()
     private var reminderCardOpen = false
@@ -195,6 +207,7 @@ class FlowBubbleService : Service() {
             handler.post { restingLook() }
             ReminderScheduler.schedule(this)
             handler.postDelayed(updateCheck, 60_000)
+            handler.post(warmUp)
         } catch (_: SecurityException) { stopSelf() }
     }
 
@@ -247,6 +260,7 @@ class FlowBubbleService : Service() {
 
     override fun onDestroy() {
         handler.removeCallbacks(updateCheck)
+        handler.removeCallbacks(warmUp)
         handler.removeCallbacks(fade)
         cancelActive()
         answerCard?.dismiss()
@@ -261,6 +275,7 @@ class FlowBubbleService : Service() {
 
     /** The mic is always on screen while Flow runs; it is only a little fainter when there is no text field to dictate into. */
     fun refreshVisibility() {
+        pingBackend() // the bubble is back on screen, the user may dictate soon
         applyState()
         if (state == State.IDLE && label?.visibility != View.VISIBLE) restingLook()
         bubble?.visibility = View.VISIBLE
@@ -293,7 +308,7 @@ class FlowBubbleService : Service() {
         }
         cancelButton = ImageView(this).apply {
             setImageResource(R.drawable.ic_cancel)
-            setColorFilter(Color.rgb(170, 170, 178))
+            setColorFilter(getColor(R.color.ds_muted_foreground))
             setPadding(5.dp, 5.dp, 5.dp, 5.dp)
             contentDescription = "Cancel dictation"
             visibility = View.GONE
@@ -309,7 +324,7 @@ class FlowBubbleService : Service() {
         }
         view.addView(icon, LinearLayout.LayoutParams(22.dp, 22.dp))
         label = TextView(this).apply {
-            setTextColor(Color.WHITE)
+            setTextColor(getColor(R.color.ds_foreground))
             textSize = 13.5f
             visibility = View.GONE
             setPadding(10.dp, 0, 2.dp, 0)
@@ -420,12 +435,19 @@ class FlowBubbleService : Service() {
         }
     }
 
+    /** Signed out: no dictation. Say why and open the sign-in screen (the overlay permission allows this). */
+    private fun requireSignIn() {
+        showStatus("Sign in to continue")
+        try { SignInActivity.launch(this) } catch (_: Exception) { /* the label still tells the user */ }
+    }
+
     private fun startDictation() {
         // With no usable text field (the home screen, a password box, or text access switched off) Flow still listens,
         // and whatever is said is something to ask: a question, a note to remember, or a reminder.
         val focused = try { FlowAccessibilityService.active?.capture() } catch (_: IllegalStateException) { null }
-        val key = settings.apiKey()
-        if (key == null) { showStatus("Add API key in Flow"); return }
+        val credentials = settings.gatewayCredentials()
+        if (credentials == null) { requireSignIn(); return }
+        BackendWarmer.ping(credentials.baseUrl)
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             showStatus("Allow microphone in Flow")
             return
@@ -442,7 +464,7 @@ class FlowBubbleService : Service() {
         buzz()
         showStatus("Starting mic…")
         val live = GeminiLiveTranscriber(
-            key,
+            credentials,
             settings.dictionary.map { it.substringBefore('|').trim() },
             Languages.codes(settings.language),
         )
@@ -459,7 +481,7 @@ class FlowBubbleService : Service() {
                 audioBytes.addAndGet(count.toLong())
                 synchronized(audioLock) {
                     if (readyForAudio) live.sendAudio(bytes, count)
-                    else if (pendingAudio.size < 70) pendingAudio.add(bytes.copyOf(count))
+                    else if (pendingAudio.size < MAX_PRE_READY_CHUNKS) pendingAudio.add(bytes.copyOf(count))
                 }
             }) {
                 if (state == State.LISTENING || state == State.CONNECTING) {
@@ -476,7 +498,16 @@ class FlowBubbleService : Service() {
         }
         startJob = scope.launch {
             try {
-                live.connect()
+                try {
+                    live.connect()
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (_: Exception) {
+                    // One more try: a cold backend or a dropped first connection often works the second time.
+                    live.close()
+                    delay(500)
+                    live.connect()
+                }
                 synchronized(audioLock) {
                     while (pendingAudio.isNotEmpty()) {
                         val bytes = pendingAudio.removeFirst()
@@ -526,7 +557,8 @@ class FlowBubbleService : Service() {
                 settings.recordUsage(audioBytes.get() / 32_000.0) // 16 kHz, 16-bit mono
                 // The mic never heard anything speech-like, so whatever the model wrote is made up from noise.
                 if (meter.rejects(transcript)) { showStatus("No speech heard"); return@launch }
-                val key = settings.apiKey() ?: return@launch
+                val credentials = settings.gatewayCredentials()
+                if (credentials == null) { requireSignIn(); return@launch }
                 // "Ask Flow ..." and "read that back" are never instructions for a selection.
                 val special = AskMode.detect(transcript) != null ||
                     DictationPipeline.detectCommand(transcript) == DictationResult.ReadBack
@@ -544,7 +576,7 @@ class FlowBubbleService : Service() {
                 if (editIn != null && toEdit != null) {
                     // Command Mode: what was said is an instruction for the highlighted text.
                     showStatus("Rewriting…")
-                    val rewritten = CommandMode.edit(toEdit, transcript, settings.hindiOutput, key) {
+                    val rewritten = CommandMode.edit(toEdit, transcript, settings.hindiOutput, credentials) {
                         android.util.Log.w("FlowCommand", "edit refused: $it")
                     }
                     when {
@@ -566,7 +598,7 @@ class FlowBubbleService : Service() {
                     return@launch
                 }
                 val result = if (noField) DictationPipeline.routeAskOnly(transcript)
-                    else DictationPipeline.process(transcript, settings.snapshot(destination?.packageName), key)
+                    else DictationPipeline.process(transcript, settings.snapshot(destination?.packageName), credentials)
                 when (result) {
                     is DictationResult.Insert -> {
                         lastText = result.text
@@ -580,11 +612,11 @@ class FlowBubbleService : Service() {
                                 lastTarget = destination
                                 lastInserted = result.text
                                 lastInsertedAt = System.currentTimeMillis()
-                                if (result.pressEnter) { delay(150); pressEnterNow() } else showStatus("Inserted")
+                                if (result.pressEnter) { delay(150); pressEnterNow() } else showStatus(result.warning?.let { "Inserted as spoken · $it" } ?: "Inserted")
                             } else {
                                 (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager)
                                     .setPrimaryClip(ClipData.newPlainText("Flow dictation", result.text))
-                                showStatus("Copied · paste in your text field")
+                                showStatus(result.warning?.let { "Copied as spoken · $it" } ?: "Copied · paste in your text field")
                             }
                         }
                     }
@@ -609,7 +641,7 @@ class FlowBubbleService : Service() {
                         val decided = AskMode.ask(
                             result.question,
                             AskContext(now, saved.notes, saved.reminders, settings.askUsesNotes),
-                            settings.hindiOutput, key,
+                            settings.hindiOutput, credentials,
                         )
                         if (decided == null) {
                             showStatus("Could not answer that")
@@ -702,7 +734,7 @@ class FlowBubbleService : Service() {
             confirm.setImageResource(R.drawable.ic_done)
             confirm.setColorFilter(SURFACE)
             confirm.setPadding(6.dp, 6.dp, 6.dp, 6.dp)
-            confirm.background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.WHITE) }
+            confirm.background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(getColor(R.color.ds_foreground)) }
             confirm.contentDescription = "Finish dictation"
             label?.visibility = View.GONE
         } else {
@@ -724,7 +756,7 @@ class FlowBubbleService : Service() {
         }
         val ok = message in setOf("Inserted", "Removed", "Reading it back", "Answer ready")
         icon?.setImageResource(if (ok) R.drawable.ic_done else R.drawable.ic_warn)
-        val color = if (ok) Color.rgb(95, 208, 162) else Color.rgb(255, 180, 84)
+        val color = getColor(if (ok) R.color.ds_success_text else R.color.ds_warning_text)
         icon?.setColorFilter(color)
         (bubble?.background as? GradientDrawable)?.setStroke(1.dp, color)
         label?.text = message

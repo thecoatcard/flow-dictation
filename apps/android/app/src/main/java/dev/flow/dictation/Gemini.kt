@@ -1,11 +1,15 @@
 package dev.flow.dictation
 
-import android.util.Base64
-import android.util.Log
 import android.os.SystemClock
+import android.util.Log
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Call
@@ -18,149 +22,530 @@ import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import okio.ByteString
-import okhttp3.HttpUrl.Companion.toHttpUrl
-import org.json.JSONArray
-import org.json.JSONObject
+import okio.ByteString.Companion.toByteString
 import java.io.IOException
+import java.util.UUID
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
-/** One shared connection pool. The key and dictated text are never logged. */
+/** One shared connection pool. Tokens, tickets, and dictated text are never logged. */
 private val http = OkHttpClient.Builder().build()
+/** Live sockets send a ping every 20 s, so a dead connection is noticed instead of hanging. */
+private val liveHttp = http.newBuilder().pingInterval(20, TimeUnit.SECONDS).build()
+private val JSON_MEDIA_TYPE = "application/json".toMediaType()
+private val refreshMutex = Mutex()
+
+private data class HttpResult(val code: Int, val body: String)
+
+private suspend fun executeHttp(request: Request, timeoutMs: Long): HttpResult {
+    val client = http.newBuilder().callTimeout(timeoutMs, TimeUnit.MILLISECONDS).build()
+    val call = client.newCall(request)
+    return suspendCancellableCoroutine { continuation ->
+        continuation.invokeOnCancellation { call.cancel() }
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, error: IOException) {
+                if (continuation.isActive) {
+                    continuation.resumeWithException(gatewayIoError(error))
+                }
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+                response.use {
+                    if (!continuation.isActive) return
+                    continuation.resume(HttpResult(response.code, response.body?.string().orEmpty()))
+                }
+            }
+        })
+    }
+}
+
+/**
+ * Keeps the kind of network failure, so a timeout (service waking up) and no network show different messages.
+ * Other failures keep the old generic message.
+ */
+internal fun gatewayIoError(error: IOException): IOException = when (error) {
+    is java.io.InterruptedIOException -> java.net.SocketTimeoutException("AiMagic service waking up or unavailable.").also { it.initCause(error) }
+    is java.net.UnknownHostException, is java.net.ConnectException -> java.net.ConnectException("No network connection.").also { it.initCause(error) }
+    else -> IOException("Could not reach gateway.", error)
+}
+
+/** Handles AiMagicBackend OTP login, native installation sessions, token refresh, logout, and usage reads. */
+object GatewayAuthClient {
+
+    suspend fun requestOtp(baseUrl: String, email: String): OtpLoginResponse {
+        val url = GatewayProtocol.httpUrl(baseUrl, GatewayProtocol.AUTH_LOGIN_PATH)
+        val body = GatewayProtocol.buildOtpLoginBody(email)
+        val request = Request.Builder()
+            .url(url)
+            .post(body.toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+        val result = executeHttp(request, timeoutMs = 10_000)
+        if (result.code !in 200..299) {
+            throw AuthApiException(result.code, GatewayProtocol.parseErrorCode(result.body), "Could not send OTP (HTTP ${result.code}).")
+        }
+        return GatewayProtocol.parseOtpLoginResponse(result.body)
+    }
+
+    suspend fun verifyOtpAndLogin(
+        baseUrl: String,
+        email: String,
+        otp: String,
+        appVersion: String = "1.0.0",
+        referralCode: String? = null,
+    ): InstallationSessionResponse {
+        val verifyUrl = GatewayProtocol.httpUrl(baseUrl, GatewayProtocol.AUTH_VERIFY_PATH)
+        val verifyBody = GatewayProtocol.buildOtpVerifyBody(email, otp, referralCode)
+        val verifyReq = Request.Builder()
+            .url(verifyUrl)
+            .post(verifyBody.toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+        val verifyRes = executeHttp(verifyReq, timeoutMs = 10_000)
+        if (verifyRes.code !in 200..299) {
+            throw AuthApiException(verifyRes.code, GatewayProtocol.parseErrorCode(verifyRes.body), "OTP verification failed (HTTP ${verifyRes.code}).")
+        }
+        val verified = GatewayProtocol.parseOtpVerifyResponse(verifyRes.body)
+
+        val sessionUrl = GatewayProtocol.httpUrl(baseUrl, GatewayProtocol.AUTH_INSTALLATIONS_SESSION_PATH)
+        val sessionBody = GatewayProtocol.buildInstallationSessionBody(
+            version = appVersion,
+            product = GatewayProtocol.PRODUCT_DICTATION,
+            platform = GatewayProtocol.PLATFORM_ANDROID,
+        )
+        val sessionReq = Request.Builder()
+            .url(sessionUrl)
+            .header("Authorization", GatewayProtocol.bearerHeader(verified.token))
+            .post(sessionBody.toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+        val sessionRes = executeHttp(sessionReq, timeoutMs = 10_000)
+        if (sessionRes.code !in 200..299) {
+            throw AuthApiException(sessionRes.code, GatewayProtocol.parseErrorCode(sessionRes.body), "Could not register device session (HTTP ${sessionRes.code}).")
+        }
+        return GatewayProtocol.parseInstallationSessionResponse(sessionRes.body)
+    }
+
+    suspend fun refreshSession(
+        baseUrl: String,
+        refreshToken: String,
+        installationId: String,
+    ): InstallationSessionResponse {
+        val url = GatewayProtocol.httpUrl(baseUrl, GatewayProtocol.AUTH_INSTALLATIONS_REFRESH_PATH)
+        val body = GatewayProtocol.buildInstallationRefreshBody(refreshToken, installationId)
+        val request = Request.Builder()
+            .url(url)
+            .post(body.toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+        val result = executeHttp(request, timeoutMs = 10_000)
+        if (result.code !in 200..299) {
+            throw AuthApiException(result.code, GatewayProtocol.parseErrorCode(result.body), "Session refresh failed (HTTP ${result.code}).")
+        }
+        return GatewayProtocol.parseInstallationSessionResponse(result.body)
+    }
+
+    suspend fun logout(
+        baseUrl: String,
+        refreshToken: String,
+        installationId: String?,
+    ): LogoutResponse {
+        val url = GatewayProtocol.httpUrl(baseUrl, GatewayProtocol.AUTH_INSTALLATIONS_LOGOUT_PATH)
+        val body = GatewayProtocol.buildInstallationLogoutBody(refreshToken, installationId)
+        val request = Request.Builder()
+            .url(url)
+            .post(body.toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+        val result = executeHttp(request, timeoutMs = 8_000)
+        if (result.code !in 200..299) {
+            val detail = GatewayProtocol.parseErrorMessage(result.body)
+                ?: "Logout failed (HTTP ${result.code})."
+            throw IOException(detail)
+        }
+        return GatewayProtocol.parseLogoutResponse(result.body)
+    }
+
+    /**
+     * Rotates the installation session once under a mutex so concurrent 401s do not trigger
+     * refresh-token replay. Persists rotated tokens via [GatewayCredentials.onTokensRefreshed].
+     */
+    suspend fun refreshCredentials(credentials: GatewayCredentials): GatewayCredentials? {
+        val refresh = credentials.refreshToken?.trim()?.takeIf(String::isNotEmpty) ?: return null
+        val installId = credentials.installationId.trim().takeIf(String::isNotEmpty) ?: return null
+        return refreshMutex.withLock {
+            val currentStored = credentials.tokenProvider?.invoke()?.trim()
+            if (!currentStored.isNullOrEmpty() && currentStored != credentials.accessToken) {
+                return@withLock credentials.copy(accessToken = currentStored)
+            }
+            val refreshed = try {
+                refreshSession(credentials.baseUrl, refresh, installId)
+            } catch (_: Exception) {
+                return@withLock null
+            }
+            credentials.onTokensRefreshed?.invoke(refreshed)
+            credentials.copy(
+                accessToken = refreshed.accessToken,
+                refreshToken = refreshed.refreshToken,
+                installationId = refreshed.installationId,
+            )
+        }
+    }
+
+    /**
+     * Quiet launch-time refresh, single-flight under the same mutex as [refreshCredentials]. Only a 401/403
+     * from the refresh endpoint is [RefreshResult.Rejected]; every network or server failure is
+     * [RefreshResult.NetworkError] so the caller keeps the session.
+     */
+    suspend fun restoreSession(credentials: GatewayCredentials): RefreshResult {
+        val refresh = credentials.refreshToken?.trim()?.takeIf(String::isNotEmpty) ?: return RefreshResult.Rejected
+        val installId = credentials.installationId.trim().takeIf(String::isNotEmpty) ?: return RefreshResult.Rejected
+        return refreshMutex.withLock {
+            val currentStored = credentials.tokenProvider?.invoke()?.trim()
+            if (!currentStored.isNullOrEmpty() && currentStored != credentials.accessToken) {
+                return@withLock RefreshResult.Refreshed
+            }
+            try {
+                credentials.onTokensRefreshed?.invoke(refreshSession(credentials.baseUrl, refresh, installId))
+                RefreshResult.Refreshed
+            } catch (error: AuthApiException) {
+                if (error.status == 401 || error.status == 403) RefreshResult.Rejected else RefreshResult.NetworkError
+            } catch (error: kotlinx.coroutines.CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                RefreshResult.NetworkError
+            }
+        }
+    }
+
+    suspend fun fetchUsageSummary(
+        credentials: GatewayCredentials,
+        fromIso: String,
+        toIso: String,
+    ): UsageSummaryResponse {
+        val url = GatewayProtocol.usageSummaryUrl(credentials.baseUrl, fromIso, toIso)
+        val result = executeAuthorizedGet(credentials, url, timeoutMs = 10_000)
+        if (result.code !in 200..299) {
+            val detail = GatewayProtocol.parseErrorMessage(result.body)
+                ?: when (result.code) {
+                    401 -> "Session expired. Sign in again."
+                    403 -> "Usage access denied (HTTP 403)."
+                    else -> "Could not load usage summary (HTTP ${result.code})."
+                }
+            throw IOException(detail)
+        }
+        return GatewayProtocol.parseUsageSummaryResponse(result.body)
+    }
+
+    suspend fun fetchUsageEvents(
+        credentials: GatewayCredentials,
+        limit: Int = 20,
+        cursor: String? = null,
+    ): UsageEventsResponse {
+        val url = GatewayProtocol.usageEventsUrl(credentials.baseUrl, limit, cursor)
+        val result = executeAuthorizedGet(credentials, url, timeoutMs = 10_000)
+        if (result.code !in 200..299) {
+            val detail = GatewayProtocol.parseErrorMessage(result.body)
+                ?: when (result.code) {
+                    401 -> "Session expired. Sign in again."
+                    403 -> "Usage access denied (HTTP 403)."
+                    else -> "Could not load usage events (HTTP ${result.code})."
+                }
+            throw IOException(detail)
+        }
+        return GatewayProtocol.parseUsageEventsResponse(result.body)
+    }
+
+    private suspend fun executeAuthorizedGet(
+        credentials: GatewayCredentials,
+        url: String,
+        timeoutMs: Long,
+    ): HttpResult {
+        val first = executeHttp(
+            Request.Builder()
+                .url(url)
+                .header("Authorization", GatewayProtocol.bearerHeader(credentials.accessToken))
+                .get()
+                .build(),
+            timeoutMs,
+        )
+        if (first.code != 401) return first
+        val refreshed = refreshCredentials(credentials) ?: return first
+        return executeHttp(
+            Request.Builder()
+                .url(url)
+                .header("Authorization", GatewayProtocol.bearerHeader(refreshed.accessToken))
+                .get()
+                .build(),
+            timeoutMs,
+        )
+    }
+}
 
 class GeminiLiveTranscriber(
-    private val key: String,
-    private val vocabulary: List<String>,
-    private val languages: List<String> = emptyList(),
+    private val credentials: GatewayCredentials,
+    @Suppress("UNUSED_PARAMETER") private val vocabulary: List<String> = emptyList(),
+    @Suppress("UNUSED_PARAMETER") private val languages: List<String> = emptyList(),
 ) {
+    @Volatile private var activeCredentials = credentials
     private var ready = CompletableDeferred<Unit>()
     private var done = CompletableDeferred<Unit>()
     private val lock = Any()
     private val finals = StringBuilder()
     private var interim = ""
     private var failure = false
+    private var failureMessage: String? = null
     private var socket: WebSocket? = null
     @Volatile private var socketOpened = false
     @Volatile private var lastActivity = 0L
+    @Volatile private var maxAudioFrameBytes = LiveLimits.DEFAULT_MAX_AUDIO_FRAME_BYTES
 
     /**
-     * Opens the Live session. If Google rejects the chosen language, it quietly retries with
-     * auto-detect so a bad language setting can never stop dictation from working.
+     * Creates a gateway Live session (`POST /v1/ai/live/sessions`) and connects over WebSocket
+     * using `aimagic-live.v1` with the one-use ticket in `Sec-WebSocket-Protocol`.
      */
     suspend fun connect() {
-        try {
-            open(languages)
-        } catch (error: IOException) {
-            if (languages.isEmpty()) throw error
-            Log.w("FlowTiming", "live_language_rejected, retrying with auto-detect")
-            open(emptyList())
-        }
-    }
-
-    private suspend fun open(codes: List<String>) {
         ready = CompletableDeferred()
         done = CompletableDeferred()
         synchronized(lock) { finals.clear(); interim = "" }
         failure = false
+        failureMessage = null
         socketOpened = false
         val setupStart = SystemClock.elapsedRealtime()
-        // This is the same v1beta WebSocket endpoint and setup shape used by @google/genai.
-        val url = "https://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
-            .toHttpUrl().newBuilder().addQueryParameter("key", key).build().toString().replaceFirst("https:", "wss:")
-        val request = Request.Builder().url(url).build()
+
+        val ticket = createLiveSession()
+        maxAudioFrameBytes = ticket.limits.maxAudioFrameBytes
+
+        val current = activeCredentials
+        val wsUrl = GatewayProtocol.wsConnectUrl(current.baseUrl, ticket.connectPath)
+        val protocolHeader = GatewayProtocol.webSocketProtocolHeader(ticket.ticket, ticket.subprotocol)
+        val request = Request.Builder()
+            .url(wsUrl)
+            .header("Sec-WebSocket-Protocol", protocolHeader)
+            .header("Authorization", GatewayProtocol.bearerHeader(current.accessToken))
+            .build()
+
         val readyNow = ready
         val doneNow = done
-        socket = http.newWebSocket(request, object : WebSocketListener() {
+        socket = liveHttp.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 socketOpened = true
                 Log.i("FlowTiming", "live_socket_open_ms=${SystemClock.elapsedRealtime() - setupStart}")
-                val transcription = JSONObject()
-                if (vocabulary.isNotEmpty()) transcription.put("customVocabulary", JSONArray(vocabulary.take(100)))
-                if (codes.isNotEmpty()) transcription.put("languageCodes", JSONArray(codes))
-                val setup = JSONObject().put("model", "models/gemini-3.5-transcribe-live")
-                    .put("generationConfig", JSONObject().put("responseModalities", JSONArray().put("TEXT")))
-                    .put("inputAudioTranscription", transcription)
-                webSocket.send(JSONObject().put("setup", setup).toString())
+                val hello = GatewayProtocol.buildHelloFrame(ticket.sessionId, activeCredentials.installationId)
+                webSocket.send(hello)
             }
 
-            override fun onMessage(webSocket: WebSocket, text: String) = handleMessage(text)
-
-            // Gemini Live delivers its JSON (including setupComplete) as binary frames.
-            override fun onMessage(webSocket: WebSocket, bytes: ByteString) = handleMessage(bytes.utf8())
-
-            private fun handleMessage(text: String) {
-                try {
-                    val message = JSONObject(text)
-                    if (!readyNow.isCompleted)
-                        Log.i("FlowTiming", "live_message_keys=${message.keys().asSequence().joinToString(",")}")
-                    if (message.has("setupComplete") && !readyNow.isCompleted) readyNow.complete(Unit)
-                    val content = message.optJSONObject("serverContent") ?: return
-                    synchronized(lock) {
-                        val final = content.optJSONObject("inputTranscription")?.optString("text").orEmpty()
-                        if (final.isNotEmpty()) {
-                            if (final.startsWith(finals.toString())) {
-                                finals.clear().append(final)
-                            } else {
-                                finals.append(final)
-                            }
-                            interim = ""
-                            lastActivity = SystemClock.elapsedRealtime()
-                        }
-                        val partial = content.optJSONObject("interimInputTranscription")?.optString("text").orEmpty()
-                        if (partial.isNotEmpty()) { interim = partial; lastActivity = SystemClock.elapsedRealtime() }
-                    }
-                    if (content.optBoolean("turnComplete") || content.optBoolean("generationComplete"))
-                        doneNow.complete(Unit)
-                } catch (_: Exception) {
-                    // Ignore a malformed server event; the finalization timeout still applies.
-                }
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                handleFrame(webSocket, text, readyNow, doneNow)
             }
+
+            // Binary frames from the gateway are model audio (24 kHz PCM), unused during dictation STT.
+            override fun onMessage(webSocket: WebSocket, bytes: ByteString) = Unit
 
             override fun onFailure(webSocket: WebSocket, error: Throwable, response: Response?) {
                 failure = true
-                Log.w("FlowTiming", "live_failure_stage=${if (socketOpened) "setup" else "socket"} code=${response?.code ?: 0} type=${error.javaClass.simpleName}")
+                Log.w(
+                    "FlowTiming",
+                    "live_failure_stage=${if (socketOpened) "setup" else "socket"} code=${response?.code ?: 0} type=${error.javaClass.simpleName}"
+                )
                 val detail = when (response?.code) {
-                    400 -> "Live setup rejected (HTTP 400)."
-                    401, 403 -> "Live key or model access denied (HTTP ${response.code})."
+                    400 -> "Live session rejected (HTTP 400)."
+                    401 -> "Session expired or ticket invalid (HTTP 401)."
+                    403 -> "Live transcription access denied (HTTP 403)."
                     429 -> "Live quota reached (HTTP 429)."
+                    503 -> "Live gateway temporarily unavailable (HTTP 503)."
                     null -> "Live network connection failed."
                     else -> "Live connection failed (HTTP ${response.code})."
                 }
+                failureMessage = detail
                 if (!readyNow.isCompleted) readyNow.completeExceptionally(IOException(detail))
                 if (!doneNow.isCompleted) doneNow.complete(Unit)
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                if (code != 1000) failure = true
-                if (code != 1000) Log.w("FlowTiming", "live_closed_code=$code")
-                if (!readyNow.isCompleted) readyNow.completeExceptionally(IOException("Live setup closed (code $code)."))
+                val normal = code == 1000 || code == 4409
+                if (!normal) {
+                    failure = true
+                    Log.w("FlowTiming", "live_closed_code=$code")
+                }
+                val detail = when (code) {
+                    4401 -> "Session expired. Sign in again."
+                    4403 -> "Live session forbidden."
+                    4410 -> "Device access revoked."
+                    4429 -> "Live rate limit exceeded."
+                    4503 -> "Live gateway unavailable."
+                    else -> "Live session closed (code $code)."
+                }
+                if (!normal && failureMessage == null) failureMessage = detail
+                if (!readyNow.isCompleted) readyNow.completeExceptionally(IOException(failureMessage ?: detail))
                 if (!doneNow.isCompleted) doneNow.complete(Unit)
             }
         })
+
         try {
             withTimeout(7_000) { readyNow.await() }
             Log.i("FlowTiming", "live_setup_ms=${SystemClock.elapsedRealtime() - setupStart}")
-        }
-        catch (error: Exception) {
+        } catch (error: Exception) {
             close()
-            if (error is kotlinx.coroutines.TimeoutCancellationException)
-                throw IOException(if (socketOpened) "Live setup response timed out." else "Live WebSocket handshake timed out.")
+            if (error is kotlinx.coroutines.TimeoutCancellationException) {
+                throw IOException(
+                    if (socketOpened) "Live ready response timed out."
+                    else "Live WebSocket handshake timed out."
+                )
+            }
             throw error
         }
     }
 
-    fun sendAudio(pcm: ByteArray, length: Int) {
-        val bytes = if (length == pcm.size) pcm else pcm.copyOf(length)
-        val audio = JSONObject().put("data", Base64.encodeToString(bytes, Base64.NO_WRAP))
-            .put("mimeType", "audio/pcm;rate=16000")
-        if (socket?.send(JSONObject().put("realtimeInput", JSONObject().put("audio", audio)).toString()) != true)
-            throw IOException("Transcription connection closed.")
+    private suspend fun createLiveSession(): LiveSessionTicket {
+        val url = GatewayProtocol.httpUrl(activeCredentials.baseUrl, GatewayProtocol.LIVE_SESSIONS_PATH)
+        val body = GatewayProtocol.buildLiveSessionBody(
+            operation = GatewayProtocol.OPERATION_LIVE,
+            model = GatewayProtocol.MODEL_LIVE_STT,
+            tools = emptyList(),
+        )
+        val idempotencyKey = UUID.randomUUID().toString()
+        var current = activeCredentials
+        var result = requestLiveSession(url, body, idempotencyKey, current.accessToken)
+        if (result.code == 401) {
+            val refreshed = GatewayAuthClient.refreshCredentials(current)
+            if (refreshed != null) {
+                activeCredentials = refreshed
+                current = refreshed
+                result = requestLiveSession(url, body, idempotencyKey, current.accessToken)
+            }
+        }
+        if (result.code !in 200..299) {
+            val detail = when (result.code) {
+                400 -> "Live session request rejected (HTTP 400)."
+                401 -> "Session expired. Sign in again."
+                403 -> "Live transcription access denied (HTTP 403)."
+                429 -> "Live quota reached (HTTP 429)."
+                503 -> "Live gateway unavailable (HTTP 503)."
+                else -> "Live session failed (HTTP ${result.code})."
+            }
+            throw IOException(detail)
+        }
+        return try {
+            GatewayProtocol.parseLiveSessionTicket(result.body)
+        } catch (error: Exception) {
+            throw if (error is IOException) error else IOException("Live session response was invalid.")
+        }
     }
 
-    /** Ends the audio and waits for the final text: until turnComplete, or until the text goes quiet. */
+    private suspend fun requestLiveSession(
+        url: String,
+        body: String,
+        idempotencyKey: String,
+        accessToken: String,
+    ): HttpResult {
+        val request = Request.Builder()
+            .url(url)
+            .header("Authorization", GatewayProtocol.bearerHeader(accessToken))
+            .header("Idempotency-Key", idempotencyKey)
+            .post(body.toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+        return executeHttp(request, timeoutMs = 7_000)
+    }
+
+    private fun handleFrame(
+        webSocket: WebSocket,
+        raw: String,
+        readyNow: CompletableDeferred<Unit>,
+        doneNow: CompletableDeferred<Unit>,
+    ) {
+        val frame = GatewayProtocol.parseServerFrame(raw) ?: return
+        when (frame) {
+            is LiveServerFrame.Ready -> {
+                if (frame.limits.maxAudioFrameBytes > 0) {
+                    maxAudioFrameBytes = frame.limits.maxAudioFrameBytes
+                }
+                if (!readyNow.isCompleted) readyNow.complete(Unit)
+            }
+            is LiveServerFrame.Transcript -> {
+                if (frame.role != "input") return
+                synchronized(lock) {
+                    if (frame.final) {
+                        if (frame.text.isNotEmpty()) {
+                            if (frame.text.startsWith(finals.toString())) {
+                                finals.clear().append(frame.text)
+                            } else {
+                                finals.append(frame.text)
+                            }
+                            interim = ""
+                            lastActivity = SystemClock.elapsedRealtime()
+                        }
+                    } else if (frame.text.isNotEmpty()) {
+                        interim = frame.text
+                        lastActivity = SystemClock.elapsedRealtime()
+                    }
+                }
+            }
+            is LiveServerFrame.Text -> {
+                if (frame.text.isNotEmpty()) {
+                    lastActivity = SystemClock.elapsedRealtime()
+                }
+            }
+            LiveServerFrame.TurnComplete -> {
+                if (!doneNow.isCompleted) doneNow.complete(Unit)
+            }
+            is LiveServerFrame.AuthExpiring -> {
+                val current = activeCredentials
+                val freshToken = current.tokenProvider?.invoke()?.trim()
+                if (!freshToken.isNullOrEmpty() && freshToken != current.accessToken) {
+                    activeCredentials = current.copy(accessToken = freshToken)
+                    webSocket.send(GatewayProtocol.buildReauthFrame(freshToken))
+                } else {
+                    CoroutineScope(Dispatchers.IO).launch {
+                        val refreshed = GatewayAuthClient.refreshCredentials(current)
+                        if (refreshed != null) {
+                            activeCredentials = refreshed
+                            webSocket.send(GatewayProtocol.buildReauthFrame(refreshed.accessToken))
+                        } else if (!freshToken.isNullOrEmpty()) {
+                            webSocket.send(GatewayProtocol.buildReauthFrame(freshToken))
+                        }
+                    }
+                }
+            }
+            is LiveServerFrame.AuthExtended -> {
+                Log.i("FlowTiming", "live_auth_extended")
+            }
+            is LiveServerFrame.Warning -> {
+                Log.w("FlowTiming", "live_warning_code=${frame.code}")
+            }
+            is LiveServerFrame.Closing -> {
+                val normal = frame.closeCode == 1000 || frame.closeCode == 4409
+                if (!normal) {
+                    failure = true
+                    failureMessage = frame.message.ifBlank { "Live session closing (${frame.code})." }
+                    Log.w("FlowTiming", "live_closing_code=${frame.code} close=${frame.closeCode}")
+                }
+                if (!readyNow.isCompleted) {
+                    readyNow.completeExceptionally(IOException(failureMessage ?: "Live session closed."))
+                }
+                if (!doneNow.isCompleted) doneNow.complete(Unit)
+            }
+            is LiveServerFrame.Pong,
+            LiveServerFrame.Interrupted,
+            is LiveServerFrame.Unknown -> Unit
+        }
+    }
+
+    /** Sends raw 16-bit mono 16 kHz PCM audio as binary WebSocket frames. */
+    fun sendAudio(pcm: ByteArray, length: Int) {
+        if (length <= 0) return
+        val usableLength = length and 1.inv() // 16-bit PCM requires even byte count
+        if (usableLength <= 0) return
+        val maxChunk = (maxAudioFrameBytes and 1.inv()).coerceAtLeast(2)
+        var offset = 0
+        while (offset < usableLength) {
+            val chunk = minOf(maxChunk, usableLength - offset)
+            if (socket?.send(pcm.toByteString(offset, chunk)) != true) {
+                throw IOException("Transcription connection closed.")
+            }
+            offset += chunk
+        }
+    }
+
+    /** Ends the audio and waits for the final text: until turn_complete, or until the text goes quiet. */
     suspend fun finish(): String {
-        socket?.send(JSONObject().put("realtimeInput", JSONObject().put("audioStreamEnd", true)).toString())
+        socket?.send(GatewayProtocol.buildAudioEndFrame())
         val start = SystemClock.elapsedRealtime()
         val doneNow = done
         withTimeoutOrNull(FinishPolicy.HARD_CAP_MS) {
@@ -174,68 +559,136 @@ class GeminiLiveTranscriber(
         val text = synchronized(lock) { (finals.toString() + interim).trim() }
         Log.i("FlowTiming", "live_finish_ms=${SystemClock.elapsedRealtime() - start}")
         close()
-        if (text.isEmpty() && failure) throw IOException("Transcription failed.")
+        if (text.isEmpty() && failure) throw IOException(failureMessage ?: "Transcription failed.")
         return text
     }
 
-    fun close() { socket?.close(1000, null); socket = null }
+    fun close() {
+        val active = socket
+        socket = null
+        if (active != null) {
+            runCatching { active.send(GatewayProtocol.buildCloseFrame()) }
+            active.close(1000, null)
+        }
+    }
 }
 
-/** A cleanup request failure; `permanent` ones (bad key, quota) are not worth retrying. */
-class CleanupFailure(message: String, val permanent: Boolean) : IOException(message)
+/** A gateway request failure; `permanent` ones (auth, capability, quota) are not worth retrying. */
+class CleanupFailure(
+    message: String,
+    val permanent: Boolean,
+    /** HTTP status of the reply, or 0 when there was none. */
+    val status: Int = 0,
+    val timedOut: Boolean = false,
+    cause: Throwable? = null,
+) : IOException(message, cause)
 
-class GeminiEditor(private val key: String) {
-    /** [search] lets the model look things up on the web (Google Search), for questions about current facts. */
-    suspend fun edit(system: String, transcript: String, timeoutMs: Long = 2_500, search: Boolean = false): String {
-        val body = JSONObject()
-            .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", system))))
-            .put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", transcript)))))
-            .put("generationConfig", JSONObject().put("temperature", 0).put("thinkingConfig", JSONObject().put("thinkingLevel", "MINIMAL")))
-        if (search) body.put("tools", JSONArray().put(JSONObject().put("google_search", JSONObject())))
-        val request = Request.Builder()
-            .url("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent")
-            .header("x-goog-api-key", key)
-            .post(body.toString().toRequestBody("application/json".toMediaType()))
+/**
+ * Fire-and-forget `GET /health` to wake a sleeping free-tier backend. No auth, failures ignored.
+ * [isWarming] is true until a ping succeeded, and again 12 minutes after the last success.
+ */
+object BackendWarmer {
+    private const val WARM_FOR_MS = 12 * 60_000L
+    private const val PING_EVERY_MS = 60_000L
+    @Volatile private var lastOk = 0L
+    @Volatile private var lastTry = 0L
+    @Volatile private var inFlight = false
+
+    fun isWarming(now: Long = System.currentTimeMillis()): Boolean = lastOk == 0L || now - lastOk > WARM_FOR_MS
+
+    fun ping(baseUrl: String) {
+        val now = System.currentTimeMillis()
+        if (inFlight || (lastOk != 0L && now - lastTry < PING_EVERY_MS)) return
+        val request = try {
+            Request.Builder().url(GatewayProtocol.httpUrl(baseUrl, "/health")).get().build()
+        } catch (_: Exception) { return }
+        inFlight = true
+        lastTry = now
+        http.newBuilder().callTimeout(60, TimeUnit.SECONDS).build().newCall(request).enqueue(object : Callback {
+            override fun onFailure(call: Call, error: IOException) { inFlight = false }
+            override fun onResponse(call: Call, response: Response) {
+                response.use { if (it.isSuccessful) lastOk = System.currentTimeMillis() }
+                inFlight = false
+            }
+        })
+    }
+}
+
+class GeminiEditor(private val credentials: GatewayCredentials) {
+    @Volatile private var active = credentials
+
+    private fun networkFailure(error: IOException) = CleanupFailure(
+        if (error is java.io.InterruptedIOException) "AiMagic service waking up or unavailable."
+        else if (error is java.net.ConnectException) "No network connection."
+        else "Gateway request failed.",
+        permanent = false,
+        timedOut = error is java.io.InterruptedIOException,
+        cause = error,
+    )
+
+    /**
+     * Calls `POST /v1/ai/generate` on AiMagicBackend. On HTTP 401 the session is refreshed once
+     * (single-flight, rotated tokens persisted by the credentials callback) and the call is retried.
+     * [search] adds `google_search` to the `tools` array (used for `dictation_ask`).
+     */
+    suspend fun edit(
+        system: String,
+        transcript: String,
+        operation: String = GatewayProtocol.OPERATION_CLEANUP,
+        timeoutMs: Long = 2_500,
+        search: Boolean = false,
+        idempotencyKey: String = UUID.randomUUID().toString(),
+    ): String {
+        val tools = if (search) listOf(GatewayProtocol.TOOL_GOOGLE_SEARCH) else emptyList()
+        val body = GatewayProtocol.buildGenerateBody(
+            operation = operation,
+            text = transcript,
+            systemInstruction = system,
+            tools = tools,
+            model = GatewayProtocol.MODEL_TEXT_FAST,
+        )
+        val url = GatewayProtocol.httpUrl(credentials.baseUrl, GatewayProtocol.GENERATE_PATH)
+        fun send(token: String): Request = Request.Builder()
+            .url(url)
+            .header("Authorization", GatewayProtocol.bearerHeader(token))
+            .header("Idempotency-Key", idempotencyKey)
+            .post(body.toRequestBody(JSON_MEDIA_TYPE))
             .build()
-        val client = http.newBuilder().callTimeout(timeoutMs, TimeUnit.MILLISECONDS).build()
-        val call = client.newCall(request)
-        return suspendCancellableCoroutine { continuation ->
-            continuation.invokeOnCancellation { call.cancel() }
-            call.enqueue(object : Callback {
-                override fun onFailure(call: Call, error: IOException) {
-                    if (continuation.isActive) continuation.resumeWithException(CleanupFailure("Cleanup request failed.", permanent = false))
-                }
 
-                override fun onResponse(call: Call, response: Response) {
-                    response.use {
-                        if (!continuation.isActive) return
-                        if (!response.isSuccessful) {
-                            val detail = when (response.code) {
-                                400 -> "Cleanup request rejected (HTTP 400)."
-                                401, 403 -> "API key or cleanup model access denied (HTTP ${response.code})."
-                                429 -> "Cleanup quota reached (HTTP 429)."
-                                else -> "Cleanup request failed (HTTP ${response.code})."
-                            }
-                            continuation.resumeWithException(CleanupFailure(detail, permanent = response.code in setOf(401, 403, 429)))
-                            return
-                        }
-                        try {
-                            val candidate = JSONObject(response.body?.string().orEmpty())
-                                .getJSONArray("candidates").getJSONObject(0)
-                                .getJSONObject("content").getJSONArray("parts")
-                            val result = buildString {
-                                for (i in 0 until candidate.length()) {
-                                    val part = candidate.getJSONObject(i)
-                                    if (!part.optBoolean("thought")) append(part.optString("text")) // like the SDK's res.text
-                                }
-                            }
-                            continuation.resume(result)
-                        } catch (_: Exception) {
-                            continuation.resumeWithException(IOException("Cleanup response was invalid."))
-                        }
-                    }
+        val current = active
+        val latest = current.tokenProvider?.invoke()?.trim()?.takeIf(String::isNotEmpty) ?: current.accessToken
+        var result = try {
+            executeHttp(send(latest), timeoutMs)
+        } catch (error: IOException) {
+            throw networkFailure(error)
+        }
+        if (result.code == 401) {
+            val refreshed = GatewayAuthClient.refreshCredentials(current.copy(accessToken = latest))
+            if (refreshed != null) {
+                active = refreshed
+                result = try {
+                    executeHttp(send(refreshed.accessToken), timeoutMs)
+                } catch (error: IOException) {
+                    throw networkFailure(error)
                 }
-            })
+            }
+        }
+        if (result.code !in 200..299) {
+            val detail = when (result.code) {
+                400 -> "Gateway request rejected (HTTP 400)."
+                401 -> "Session expired. Sign in again."
+                403 -> "Access denied. Sign in again."
+                409 -> "Idempotency conflict (HTTP 409)."
+                429 -> "Rate limit, retry shortly."
+                503 -> "AiMagic service waking up or unavailable."
+                else -> "Gateway request failed (HTTP ${result.code})."
+            }
+            throw CleanupFailure(detail, permanent = result.code in setOf(400, 401, 403, 409, 429), status = result.code)
+        }
+        return try {
+            GatewayProtocol.parseGenerateResponse(result.body).text
+        } catch (_: Exception) {
+            throw IOException("Gateway response was invalid.")
         }
     }
 }
@@ -249,21 +702,47 @@ private const val STYLE_SYSTEM =
     "Output only the paragraph."
 
 /** One-time summary of writing samples into a style paragraph, same prompt as the desktop app. */
-suspend fun draftStyle(key: String, samples: String): String {
+suspend fun draftStyle(credentials: GatewayCredentials, samples: String): String {
     val parts = samples.split(Regex("\\n\\s*\\n")).map(String::trim).filter(String::isNotEmpty)
     if (parts.isEmpty()) throw IOException("Add at least one writing sample.")
     val body = parts.joinToString("\n") { "<sample>\n${it.replace("</sample", "")}\n</sample>" }
-    val out = GeminiEditor(key).edit(STYLE_SYSTEM, "<samples>\n$body\n</samples>", 15_000).trim()
+    val out = GeminiEditor(credentials).edit(
+        system = STYLE_SYSTEM,
+        transcript = "<samples>\n$body\n</samples>",
+        operation = GatewayProtocol.OPERATION_CLEANUP,
+        timeoutMs = 15_000,
+    ).trim()
     if (out.isEmpty()) throw IOException("Could not infer a style from those samples.")
     return out.take(800)
 }
 
-/** Checks both models without recording audio. Each request returns only a small diagnostic. */
-suspend fun testGeminiApi(key: String, onStep: (String) -> Unit) {
-    onStep("Testing cleanup model…")
-    val response = GeminiEditor(key).edit("Reply with exactly OK.", "ping")
-    if (response.isBlank()) throw IOException("Cleanup model returned no text.")
-    onStep("Testing live transcription setup…")
-    val live = GeminiLiveTranscriber(key, emptyList())
-    try { live.connect() } finally { live.close() }
+/** Checks gateway availability via `GET /v1/ai/status` using Bearer authentication (refreshes once on 401). */
+suspend fun testGatewayConnection(credentials: GatewayCredentials, onStep: (String) -> Unit) {
+    onStep("Checking gateway status...")
+    val url = GatewayProtocol.httpUrl(credentials.baseUrl, GatewayProtocol.STATUS_PATH)
+    fun get(token: String) = Request.Builder().url(url)
+        .header("Authorization", GatewayProtocol.bearerHeader(token)).get().build()
+    var result = executeHttp(get(credentials.accessToken), 8_000)
+    if (result.code == 401) {
+        GatewayAuthClient.refreshCredentials(credentials)?.let { result = executeHttp(get(it.accessToken), 8_000) }
+    }
+    if (result.code !in 200..299) {
+        throw IOException(
+            when (result.code) {
+                401 -> "Session expired. Sign in again."
+                403 -> "Access denied (HTTP 403)."
+                503 -> "Gateway unavailable (HTTP 503)."
+                else -> "Gateway status check failed (HTTP ${result.code})."
+            }
+        )
+    }
+    val status = try {
+        GatewayProtocol.parseStatusResponse(result.body)
+    } catch (error: Exception) {
+        throw if (error is IOException) error else IOException("Gateway status response was invalid.")
+    }
+    if (status.status != "available") {
+        val reason = status.message?.takeIf(String::isNotBlank)
+        throw IOException(reason ?: "Gateway is currently ${status.status}.")
+    }
 }

@@ -1,10 +1,9 @@
-import type { LiveServerMessage } from '@google/genai';
 import { describe, expect, it } from 'vitest';
 import type { CleanupClient } from './cleanup';
 import { defaultConfig } from './config';
 import { guardOutput, stripNoiseTags } from './guard';
 import { cleanupTimeoutMs, processTranscript } from './pipeline';
-import { SttSession, type LiveConnect, type LiveHandlers } from './stt';
+import { SttSession, type LiveConnect, type LiveHandlers, type LiveServerMessage } from './stt';
 
 const msg = (c: LiveServerMessage['serverContent']): LiveServerMessage => ({ serverContent: c });
 

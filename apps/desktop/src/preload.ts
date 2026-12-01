@@ -61,14 +61,27 @@ contextBridge.exposeInMainWorld('flowApi', {
     stop: () => ipcRenderer.send('answer:stop'),
     close: () => ipcRenderer.send('answer:close'),
   },
+  login: {
+    requestOtp: (payload: { email: string }) => ipcRenderer.invoke('auth:request-otp', payload),
+    verifyOtp: (payload: { email: string; otp: string; referralCode?: string }) =>
+      ipcRenderer.invoke('auth:verify-otp', payload),
+  },
   settings: {
     recordDebug: (seconds: number) => ipcRenderer.invoke('debug:record', seconds),
     permissions: () => ipcRenderer.invoke('permissions:check'),
     get: () => ipcRenderer.invoke('settings:get'),
     set: (patch: unknown) => ipcRenderer.invoke('settings:set', patch),
-    setKey: (key: string) => ipcRenderer.invoke('key:set', key),
-    clearKey: () => ipcRenderer.invoke('key:clear'),
-    testKey: () => ipcRenderer.invoke('key:test'),
+    gatewayStatus: () => ipcRenderer.invoke('gateway:status'),
+    authRequestOtp: (payload: { email: string }) =>
+      ipcRenderer.invoke('auth:request-otp', payload),
+    authVerifyOtp: (payload: { email: string; otp: string }) =>
+      ipcRenderer.invoke('auth:verify-otp', payload),
+    authLogout: () => ipcRenderer.invoke('auth:logout'),
+    authStatus: () => ipcRenderer.invoke('auth:status'),
+    gatewayUsageSummary: (range?: { from?: string; to?: string }) =>
+      ipcRenderer.invoke('usage:gateway-summary', range),
+    gatewayUsageEvents: (opts?: { limit?: number }) =>
+      ipcRenderer.invoke('usage:gateway-events', opts),
     listMics: () => ipcRenderer.invoke('mics:list'),
     learnStyle: (samples: string[]) => ipcRenderer.invoke('style:learn', samples),
     exportPersonal: () => ipcRenderer.invoke('personal:export'),

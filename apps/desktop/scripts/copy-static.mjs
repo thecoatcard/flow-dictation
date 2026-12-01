@@ -1,9 +1,11 @@
 import { cpSync } from 'node:fs';
 
 for (const f of [
+  'theme.css',
   'settings.html',
   'settings.css',
-  'ui.css',
+  'login.html',
+  'login.css',
   'audio.html',
   'overlay.html',
   'answer.html',

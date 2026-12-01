@@ -8,7 +8,6 @@ import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
-import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
@@ -53,11 +52,11 @@ class MainActivity : Activity() {
     private lateinit var overlayPermission: Button
     private lateinit var accessPermission: Button
     private lateinit var bubbleButton: Button
-    private lateinit var testButton: Button
-    private lateinit var saveKeyButton: Button
+    private lateinit var accountBody: LinearLayout
+    private lateinit var serverUsageText: TextView
     private lateinit var apiStatus: TextView
     private lateinit var testProgress: ProgressBar
-    private lateinit var key: EditText
+    private lateinit var gatewayUrl: EditText
     private lateinit var usageText: TextView
     private lateinit var updateText: TextView
     private lateinit var updateButton: Button
@@ -82,17 +81,20 @@ class MainActivity : Activity() {
     private companion object {
         const val EXPORT_REQUEST = 41
         const val IMPORT_REQUEST = 42
-        val BACKGROUND = Color.rgb(18, 20, 23)
         const val DRAWER_DP = 290
-        val TEXT = Color.rgb(233, 236, 240)
-        val MUTED = Color.rgb(152, 162, 173)
     }
+
+    private val BACKGROUND get() = getColor(R.color.ds_background)
+    private val TEXT get() = getColor(R.color.ds_foreground)
+    private val MUTED get() = getColor(R.color.ds_muted_foreground)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        settings = FlowSettings(this)
+        // No session means the sign-in screen is the only screen; nothing below is built or reachable.
+        if (!settings.isLoggedIn()) { goToSignIn(); return }
         window.statusBarColor = BACKGROUND
         window.navigationBarColor = BACKGROUND
-        settings = FlowSettings(this)
 
         menuButton = TextView(this).apply {
             text = "☰"
@@ -126,7 +128,7 @@ class MainActivity : Activity() {
         buildMenu()
         pages["home"] = "Flow" to menu
         scrim = View(this).apply {
-            setBackgroundColor(Color.argb(150, 0, 0, 0))
+            setBackgroundColor(getColor(R.color.ds_scrim))
             visibility = View.GONE
             alpha = 0f
             setOnClickListener { setDrawer(false) }
@@ -172,9 +174,14 @@ class MainActivity : Activity() {
         openPage = id
         titleView.text = title
         content.removeAllViews()
+        view.animate().cancel()
+        view.alpha = 0f
+        view.translationY = 8.dp.toFloat()
         content.addView(view)
+        view.animate().alpha(1f).translationY(0f).setDuration(240).start()
         if (id == "history") renderHistory()
         if (id == "memory") renderMemory()
+        if (id == "usage") loadServerUsage()
         if (drawerOpen) setDrawer(false)
     }
 
@@ -232,18 +239,18 @@ class MainActivity : Activity() {
             setPadding(0, 2.dp, 0, 18.dp)
         })
         list.menuRow("home", "Home", "Floating mic and status")
-        list.menuRow("dictation", "Dictation", "Google API key and floating mic tools")
+        list.menuRow("dictation", "Dictation", "Sign in, gateway and floating mic tools")
         list.menuRow("history", "History", "Search, copy and fix past dictations")
         list.menuRow("memory", "Notes and reminders", "What Ask remembers and reminds you of")
         list.menuRow("words", "Words and tone", "App tone, dictionary and snippets")
         list.menuRow("style", "Writing style", "Auto cleanup, Hindi output and your style")
-        list.menuRow("usage", "Usage", "Dictations, minutes and estimated cost")
+        list.menuRow("usage", "Usage", "Server-tracked requests and tokens")
         updatesSub = list.menuRow("updates", "Updates", "Flow ${Updater.installedVersion(this)}")
         permissionsSub = list.menuRow("access", "Permissions", "Microphone, floating bubble, text insertion")
         list.menuRow("backup", "Backup", "Move your settings between phone and PC")
         return LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.rgb(27, 30, 35))
+            setBackgroundColor(getColor(R.color.ds_card))
             elevation = 24.dp.toFloat()
             addView(ScrollView(this@MainActivity).apply { addView(list) }, LinearLayout.LayoutParams(-1, -1))
         }
@@ -266,7 +273,7 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(4.dp, 14.dp, 4.dp, 14.dp)
             isClickable = true
-            background = RippleDrawable(ColorStateList.valueOf(Color.argb(40, 255, 255, 255)), null, ColorDrawable(Color.WHITE))
+            background = RippleDrawable(ColorStateList.valueOf(getColor(R.color.ds_shadow)), null, ColorDrawable(getColor(R.color.ds_card)))
             setOnClickListener { showPage(id) }
             addView(texts, LinearLayout.LayoutParams(0, -2, 1f))
         }
@@ -290,61 +297,14 @@ class MainActivity : Activity() {
 
     private fun dictationPage() = page {
         label("Hold the floating mic or tap it, speak, and cleaned-up text appears in the field you selected.")
-        val api = section("GOOGLE API")
-        api.label("Stored using Android Keystore. Audio and cleanup text go directly to Google.")
-        key = EditText(this@MainActivity).apply {
-            hint = if (settings.hasApiKey()) "Key saved securely" else "Paste API key"
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-            isSingleLine = true
-            styleField()
-        }
-        api.addView(key)
-        saveKeyButton = api.button("Save API key") {
-            val value = key.text.toString()
-            apiStatus.text = "Saving key…"
-            saveKeyButton.isEnabled = false
-            scope.launch {
-                try {
-                    withContext(Dispatchers.IO) { settings.saveApiKey(value) }
-                    key.text.clear()
-                    key.hint = "Key saved securely"
-                    apiStatus.text = "Key saved securely. Test the connection below."
-                    refreshStatus()
-                } catch (error: Exception) {
-                    apiStatus.text = error.message ?: "Could not save key."
-                } finally {
-                    saveKeyButton.isEnabled = true
-                }
-            }
-        }
-        testButton = api.button("Test API connection", primary = true) {
-            testButton.isEnabled = false
-            apiStatus.text = "Reading saved key…"
-            testProgress.visibility = View.VISIBLE
-            scope.launch {
-                try {
-                    val saved = withContext(Dispatchers.IO) { settings.apiKey() }
-                        ?: throw IllegalStateException("Save an API key first.")
-                    withTimeout(12_000) {
-                        testGeminiApi(saved) { step -> runOnUiThread { apiStatus.text = step } }
-                    }
-                    apiStatus.text = "API ready: cleanup and Live transcription connected."
-                } catch (error: Exception) { apiStatus.text = error.message ?: "API test failed." }
-                finally { testButton.isEnabled = true; testProgress.visibility = View.GONE }
-            }
-        }
-        apiStatus = api.label("Save a key, then test both Gemini models.")
+        val api = section("ACCOUNT")
+        accountBody = api
+        apiStatus = TextView(this@MainActivity)
         testProgress = ProgressBar(this@MainActivity, null, android.R.attr.progressBarStyleSmall).apply {
             isIndeterminate = true
             visibility = View.GONE
         }
-        api.addView(testProgress)
-        api.button("Remove API key") {
-            settings.clearApiKey()
-            key.hint = "Paste API key"
-            apiStatus.text = "Key removed."
-            refreshStatus()
-        }
+        renderAccount()
 
         val speech = section("SPEECH LANGUAGE")
         speech.label("Pick the language you speak, or leave Auto-detect to mix languages freely (Hinglish works either way).")
@@ -507,7 +467,7 @@ class MainActivity : Activity() {
             !exact -> "Reminders may be a few minutes late. Allow Alarms & reminders below."
             else -> "No notification will show when a reminder is due. Allow notifications below."
         }
-        alarmStatus.setTextColor(if (exact && notify) Color.rgb(95, 208, 162) else Color.rgb(255, 180, 84))
+        alarmStatus.setTextColor(getColor(if (exact && notify) R.color.ds_success_text else R.color.ds_warning_text))
         memoryList.removeAllViews()
         val now = System.currentTimeMillis()
         val memory = MemoryStore.get(this).get()
@@ -643,14 +603,15 @@ class MainActivity : Activity() {
         }
 
         val learn = section("LEARN IT FROM YOUR WRITING")
-        learn.label("Paste two or three pieces of your own writing, separated by a blank line. Flow sends them to Google once to draft the style above, then forgets them.")
+        learn.label("Paste two or three pieces of your own writing, separated by a blank line. Flow sends them through the gateway once to draft the style above, then forgets them.")
         val samples = EditText(this@MainActivity).apply { minLines = 4; styleField() }
         learn.addView(samples)
         learn.button("Draft my style") {
             toast("Drafting your style…")
             scope.launch {
                 try {
-                    val saved = withContext(Dispatchers.IO) { settings.apiKey() } ?: throw IllegalStateException("Save an API key first.")
+                    val saved = withContext(Dispatchers.IO) { settings.gatewayCredentials() }
+                        ?: throw IllegalStateException("Sign in first (Dictation page).")
                     style.setText(draftStyle(saved, samples.text.toString()))
                     samples.text.clear()
                     toast("Style drafted. Edit it if you like, then save it.")
@@ -660,9 +621,12 @@ class MainActivity : Activity() {
     }
 
     private fun usagePage() = page {
-        val usage = section("THIS MONTH")
+        val server = section("YOUR USAGE (SERVER)")
+        serverUsageText = server.label("Sign in to see your usage.")
+        server.button("Refresh usage", primary = true) { loadServerUsage() }
+        val usage = section("THIS PHONE, THIS MONTH")
         usageText = usage.label("")
-        usage.label("Speech price per hour (US$). Google's live transcription price is not clearly published; check ai.google.dev/pricing and enter the real figure.")
+        usage.label("Estimated speech price per hour (US$). Adjust it to match your plan.")
         val rate = EditText(this@MainActivity).apply {
             inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
             setText(settings.sttUsdPerHour.toString())
@@ -702,7 +666,7 @@ class MainActivity : Activity() {
                         "read its current text and cursor, and insert your dictation only into that field. " +
                         "It also remembers the app package name for tone settings. Existing field text stays " +
                         "on your device; Flow sends only your recorded audio and dictated transcript to " +
-                        "Google Gemini for transcription and cleanup. Flow excludes fields marked as password, " +
+                        "the AiMagic gateway for transcription and cleanup. Flow excludes fields marked as password, " +
                         "number, phone, or URL. You can turn this access off in Android Settings at any time."
                 )
                 .setNegativeButton("Not now", null)
@@ -729,7 +693,7 @@ class MainActivity : Activity() {
     }
 
     private fun backupPage() = page {
-        label("Move your dictionary, tones, cleanup level, snippets and style between your phone and PC. Your API key stays behind. Import replaces your current settings.")
+        label("Move your dictionary, tones, cleanup level, snippets and style between your phone and PC. Your sign-in stays behind. Import replaces your current settings.")
         val backup = section("EXPORT AND IMPORT")
         backup.button("Export…") {
             startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
@@ -762,6 +726,8 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        if (!settings.isLoggedIn()) { goToSignIn(); return }
+        restoreSessionQuietly()
         FlowBubbleService.ensureRunning(this) // on by default once the permissions are granted
         refreshStatus()
         if (openPage == "memory") renderMemory()
@@ -774,6 +740,32 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() { scope.cancel(); super.onDestroy() }
+
+    private var restoreJob: kotlinx.coroutines.Job? = null
+    private var lastRestoreOk = 0L
+
+    /**
+     * Refreshes the stored session in the background (single-flight in [GatewayAuthClient]). Only a refusal from
+     * the server sends the user to sign-in; offline or server errors keep the session and retry on a later resume.
+     */
+    private fun restoreSessionQuietly() {
+        if (restoreJob?.isActive == true) return
+        if (System.currentTimeMillis() - lastRestoreOk < 10 * 60 * 1000L) return
+        restoreJob = scope.launch {
+            val saved = withContext(Dispatchers.IO) { settings.gatewayCredentials() }
+            val result = if (saved == null) RefreshResult.Rejected else GatewayAuthClient.restoreSession(saved)
+            if (result == RefreshResult.Refreshed) lastRestoreOk = System.currentTimeMillis()
+            if (AuthFlow.startupDecision(hasSession = true, refresh = result) == StartupDecision.ShowSignIn) {
+                settings.clearSession()
+                goToSignIn()
+            }
+        }
+    }
+
+    private fun goToSignIn() {
+        SignInActivity.launch(this)
+        finish()
+    }
 
     private fun checkUpdates(thenInstall: Boolean) {
         updateButton.isEnabled = false
@@ -827,25 +819,104 @@ class MainActivity : Activity() {
         }
     }
 
+    // ---------- account ----------
+
+    /** Rebuilds the ACCOUNT card for the current state: signed out (email + OTP) or signed in. */
+    private fun renderAccount() {
+        val card = accountBody
+        while (card.childCount > 1) card.removeViewAt(1) // keep the section title
+        (apiStatus.parent as? LinearLayout)?.removeView(apiStatus)
+        (testProgress.parent as? LinearLayout)?.removeView(testProgress)
+        apiStatus.setTextColor(MUTED)
+        apiStatus.textSize = 15f
+        apiStatus.setPadding(0, 10.dp, 0, 4.dp)
+        if (settings.isLoggedIn()) {
+            card.label("Signed in as ${settings.accountEmail}. All AI requests go through AiMagicBackend. Tokens are stored encrypted in Android Keystore.")
+            card.button("Test gateway connection", primary = true) {
+                testProgress.visibility = View.VISIBLE
+                apiStatus.text = "Checking..."
+                scope.launch {
+                    try {
+                        val saved = withContext(Dispatchers.IO) { settings.gatewayCredentials() }
+                        if (saved == null) { handleSignedOut("Session ended. Sign in again."); return@launch }
+                        withTimeout(12_000) { testGatewayConnection(saved) { step -> apiStatus.text = step } }
+                        apiStatus.text = "Gateway ready: AI service is available."
+                    } catch (error: Exception) {
+                        apiStatus.text = error.message ?: "Gateway test failed."
+                    } finally { testProgress.visibility = View.GONE }
+                }
+            }
+            card.addView(apiStatus)
+            card.addView(testProgress)
+            card.button("Sign out") { signOut() }
+        }
+    }
+
+    /** Revokes the session on the server (best effort), then always clears local state. */
+    private fun signOut() {
+        apiStatus.text = "Signing out..."
+        scope.launch {
+            val saved = withContext(Dispatchers.IO) { settings.gatewayCredentials() }
+            val refresh = saved?.refreshToken
+            if (saved != null && !refresh.isNullOrBlank()) {
+                try {
+                    withTimeout(10_000) { GatewayAuthClient.logout(saved.baseUrl, refresh, saved.installationId) }
+                } catch (_: Exception) { /* offline: still sign out locally */ }
+            }
+            handleSignedOut("Signed out.")
+        }
+    }
+
+    private fun handleSignedOut(message: String) {
+        settings.clearSession()
+        goToSignIn() // sign-out and expired sessions both land on the sign-in screen
+    }
+
+    private fun loadServerUsage() {
+        if (!::serverUsageText.isInitialized) return
+        scope.launch {
+            val saved = withContext(Dispatchers.IO) { settings.gatewayCredentials() }
+            if (saved == null) { serverUsageText.text = "Sign in to see your usage."; return@launch }
+            serverUsageText.text = "Loading..."
+            try {
+                val now = java.time.Instant.now()
+                val start = java.time.LocalDate.now(java.time.ZoneOffset.UTC).withDayOfMonth(1)
+                    .atStartOfDay(java.time.ZoneOffset.UTC).toInstant()
+                val summary = GatewayAuthClient.fetchUsageSummary(saved, start.toString(), now.plusSeconds(60).toString())
+                serverUsageText.text = formatServerUsage(summary)
+            } catch (error: Exception) {
+                serverUsageText.text = error.message ?: "Could not load usage."
+            }
+        }
+    }
+
+    private fun formatServerUsage(summary: UsageSummaryResponse): String {
+        val input = summary.observed.inputTokens + summary.estimated.inputTokens
+        val output = summary.observed.outputTokens + summary.estimated.outputTokens
+        val total = summary.observed.totalTokens + summary.estimated.totalTokens
+        val estimated = if (summary.estimated.eventCount > 0) "\nIncludes ${summary.estimated.eventCount} estimated requests." else ""
+        return "${summary.totalEvents} requests this month\n$total tokens ($input in, $output out)$estimated"
+    }
+
     private fun refreshStatus() {
         if (!::status.isInitialized) return
         val mic = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         val overlay = Settings.canDrawOverlays(this)
         val access = FlowAccessibilityService.active != null
-        val hasKey = settings.hasApiKey()
-        val ready = mic && overlay && access && hasKey
-        status.text = "Mic ${if (mic) "ready" else "needed"} · Bubble ${if (overlay) "ready" else "needed"} · Text access ${if (access) "ready" else "needed"} · Key ${if (hasKey) "saved" else "missing"}"
-        status.setTextColor(if (ready) Color.rgb(95, 208, 162) else Color.rgb(255, 180, 84))
+        val hasSession = settings.isLoggedIn()
+        val ready = mic && overlay && access && hasSession
+        status.text = "Mic ${if (mic) "ready" else "needed"} · Bubble ${if (overlay) "ready" else "needed"} · Text access ${if (access) "ready" else "needed"} · ${if (hasSession) "Signed in" else "Signed out"}"
+        status.setTextColor(getColor(if (ready) R.color.ds_success_text else R.color.ds_warning_text))
         val allowed = listOf(mic, overlay, access).count { it }
         permissionsSub.text = if (allowed == 3) "All allowed" else "$allowed of 3 allowed · action needed"
-        permissionsSub.setTextColor(if (allowed == 3) Color.rgb(95, 208, 162) else Color.rgb(255, 180, 84))
+        permissionsSub.setTextColor(getColor(if (allowed == 3) R.color.ds_success_text else R.color.ds_warning_text))
         permission.text = if (mic) "✓ Microphone allowed" else "Allow microphone"
         overlayPermission.text = if (overlay) "✓ Floating bubble allowed" else "Allow floating bubble"
         accessPermission.text = if (access) "✓ Text insertion allowed" else "Allow text insertion"
         bubbleButton.text = if (FlowBubbleService.active != null) "Stop floating mic" else "Show floating mic"
         val unrestricted = (getSystemService(POWER_SERVICE) as PowerManager).isIgnoringBatteryOptimizations(packageName)
         batteryStatus.text = if (unrestricted) "✓ Android lets Flow run in the background." else "Android may close Flow in the background."
-        batteryStatus.setTextColor(if (unrestricted) Color.rgb(95, 208, 162) else Color.rgb(255, 180, 84))
+        batteryStatus.setTextColor(getColor(if (unrestricted) R.color.ds_success_text else R.color.ds_warning_text))
         val used = settings.usage()
         val minutes = used.audioSeconds / 60
         val cost = used.audioSeconds / 3600 * settings.sttUsdPerHour
@@ -859,10 +930,11 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(16.dp, 12.dp, 16.dp, 18.dp)
             background = GradientDrawable().apply {
-                setColor(Color.rgb(27, 30, 35))
+                setColor(getColor(R.color.ds_card))
                 cornerRadius = 18.dp.toFloat()
-                setStroke(1.dp, Color.rgb(42, 47, 54))
+                setStroke(1.dp, getColor(R.color.ds_border))
             }
+            elevation = 2.dp.toFloat()
         }
         card.label(title, 18f)
         addView(card, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 18.dp })
@@ -870,20 +942,20 @@ class MainActivity : Activity() {
     }
 
     private fun EditText.styleField() {
-        setTextColor(Color.rgb(233, 236, 240))
-        setHintTextColor(Color.rgb(152, 162, 173))
+        setTextColor(TEXT)
+        setHintTextColor(MUTED)
         setPadding(12.dp, 10.dp, 12.dp, 10.dp)
         background = GradientDrawable().apply {
-            setColor(Color.rgb(20, 23, 27))
+            setColor(getColor(R.color.ds_background))
             cornerRadius = 10.dp.toFloat()
-            setStroke(1.dp, Color.rgb(42, 47, 54))
+            setStroke(1.dp, getColor(R.color.ds_input))
         }
     }
 
     private fun LinearLayout.label(text: String, size: Float = 15f): TextView = TextView(this@MainActivity).also {
         it.text = text
         it.textSize = size
-        it.setTextColor(if (size >= 18f) Color.rgb(233, 236, 240) else Color.rgb(152, 162, 173))
+        it.setTextColor(if (size >= 18f) TEXT else MUTED)
         it.setPadding(0, 15.dp, 0, 7.dp)
         addView(it)
     }
@@ -891,14 +963,17 @@ class MainActivity : Activity() {
     private fun LinearLayout.button(text: String, primary: Boolean = false, action: () -> Unit): Button = Button(this@MainActivity).also {
         it.text = text
         it.isAllCaps = false
-        it.setTextColor(if (primary) Color.rgb(15, 19, 34) else Color.rgb(233, 236, 240))
-        val shape = GradientDrawable().apply {
-            setColor(if (primary) Color.rgb(140, 155, 255) else Color.rgb(37, 43, 74))
+        it.setTextColor(getColor(if (primary) R.color.ds_primary_foreground else R.color.ds_secondary_foreground))
+        val shape = if (primary) GradientDrawable(GradientDrawable.Orientation.TL_BR,
+            intArrayOf(getColor(R.color.ds_primary), getColor(R.color.ds_primary_glow)))
+            else GradientDrawable().apply { setColor(getColor(R.color.ds_secondary)) }
+        shape.apply {
             cornerRadius = 10.dp.toFloat()
-            if (!primary) setStroke(1.dp, Color.rgb(63, 73, 112))
+            if (!primary) setStroke(1.dp, getColor(R.color.ds_border))
         }
         it.background = RippleDrawable(ColorStateList.valueOf(
-            if (primary) Color.rgb(200, 207, 255) else Color.rgb(140, 155, 255)), shape, null)
+            getColor(R.color.ds_shadow)), shape, null)
+        if (primary) it.elevation = 3.dp.toFloat()
         it.setOnClickListener { action() }
         addView(it, LinearLayout.LayoutParams(-1, 48.dp).apply { topMargin = 8.dp })
     }
@@ -916,9 +991,9 @@ class MainActivity : Activity() {
         }
         fun paint(current: Int) = buttons.forEachIndexed { index, button ->
             val on = index == current
-            button.setTextColor(if (on) Color.rgb(15, 19, 34) else Color.rgb(233, 236, 240))
+            button.setTextColor(getColor(if (on) R.color.ds_primary_foreground else R.color.ds_secondary_foreground))
             button.background = GradientDrawable().apply {
-                setColor(if (on) Color.rgb(140, 155, 255) else Color.rgb(37, 43, 74))
+                setColor(getColor(if (on) R.color.ds_primary else R.color.ds_secondary))
                 cornerRadius = 10.dp.toFloat()
             }
             button.isSelected = on
@@ -966,7 +1041,7 @@ class MainActivity : Activity() {
             minHeight = 0
             minimumHeight = 0
             setTextColor(TEXT)
-            background = GradientDrawable().apply { setColor(Color.rgb(37, 43, 74)); cornerRadius = 10.dp.toFloat() }
+            background = GradientDrawable().apply { setColor(getColor(R.color.ds_secondary)); cornerRadius = 10.dp.toFloat() }
             setOnClickListener { action() }
         }, LinearLayout.LayoutParams(0, 40.dp, 1f).apply { marginEnd = 6.dp })
     }

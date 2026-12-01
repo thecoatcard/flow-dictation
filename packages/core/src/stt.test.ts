@@ -1,6 +1,5 @@
-import type { LiveServerMessage } from '@google/genai';
 import { describe, expect, it } from 'vitest';
-import { SttError, SttSession, type LiveConnect, type LiveHandlers } from './stt';
+import { SttError, SttSession, type LiveConnect, type LiveHandlers, type LiveServerMessage } from './stt';
 
 const msg = (c: LiveServerMessage['serverContent']): LiveServerMessage => ({ serverContent: c });
 

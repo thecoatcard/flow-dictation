@@ -91,6 +91,8 @@ export class Dictation {
   private title: Promise<string | undefined> = Promise.resolve(undefined);
   /** Ask: the selected text found when the key went down (empty when there is none), and whether it was taken. */
   private probe: Promise<string> | null = null;
+  /** Command Mode: the selection copied when the key went down, awaited when the instruction arrives. */
+  private commandProbe: Promise<string> | null = null;
   private handled = false;
 
   constructor(private readonly d: DictationDeps) {}
@@ -102,6 +104,7 @@ export class Dictation {
     this.state = 'recording';
     this.handled = false;
     this.probe = null;
+    this.commandProbe = null;
     // An Ask checks for selected text first, so it does not show "listening" for a question that is already written.
     if (kind !== 'ask') this.d.overlay({ state: 'listening' });
     const stt = this.d.newStt();
@@ -113,6 +116,9 @@ export class Dictation {
       meter.push(c);
       stt.pushAudio(c);
     });
+    // Command Mode needs the selection later; copy it now, while the user's app still has focus and the mic starts.
+    if (kind === 'command')
+      this.commandProbe = Promise.resolve(this.d.inserter.copySelection?.() ?? '').catch(() => '');
     if (kind === 'ask') {
       // Selected text is the question: look for it the moment the key goes down, then answer it without listening.
       const probe = (this.probe = this.lookForSelection());
@@ -214,7 +220,8 @@ export class Dictation {
       }
       if (result.pressEnter) await this.d.inserter.press('enter');
       this.d.log('insert', { ms: this.d.now() - t2, total: this.d.now() - t0 });
-      this.finish({ state: 'done' });
+      // Cleanup failed for a reason the user can fix: the raw text went in, and the pill says why.
+      this.finish(result.warning ? { state: 'error', message: result.warning } : { state: 'done' });
     } catch (e) {
       await this.fail(this.state, 'Dictation failed', e);
     }
@@ -258,7 +265,8 @@ export class Dictation {
   /** Rewrites the user's selection by the spoken instruction and pastes the result over it. */
   private async runCommand(instruction: string, t0: number): Promise<void> {
     const appId = await this.app;
-    const selection = (await this.d.inserter.copySelection?.()) ?? '';
+    const selection = (await (this.commandProbe ?? this.d.inserter.copySelection?.())) ?? '';
+    this.commandProbe = null;
     if (!selection.trim())
       return this.finish({ state: 'error', message: 'Select some text first' });
     this.state = 'cleaning';

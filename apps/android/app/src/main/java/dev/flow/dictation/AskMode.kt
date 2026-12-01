@@ -158,19 +158,29 @@ object AskMode {
     }
 
     /** What to do with the question, or null when there was nothing (blank question, failure, timeout, empty reply). */
-    suspend fun ask(question: String, ctx: AskContext, hindi: HindiOutput, key: String): AskResult? {
+    suspend fun ask(question: String, ctx: AskContext, hindi: HindiOutput, credentials: GatewayCredentials): AskResult? {
         if (question.isBlank()) return null
-        val editor = GeminiEditor(key)
+        val editor = GeminiEditor(credentials)
         var attempt = 0
         while (true) {
             try {
-                // The first try can search the web. If it fails for any reason (search is not available for this key or
-                // model, or has its own quota), the second try answers without it, so Ask still works.
-                return parse(editor.edit(prompt(hindi), message(question, ctx), TIMEOUT_MS, search = attempt == 0), ctx.now, ctx.zone)
+                // The first try can search the web. If it fails for any reason (search is not available for this
+                // capability or has its own quota), the second try answers without it, so Ask still works.
+                val out = editor.edit(
+                    system = prompt(hindi),
+                    transcript = message(question, ctx),
+                    operation = GatewayProtocol.OPERATION_ASK,
+                    timeoutMs = TIMEOUT_MS,
+                    search = attempt == 0,
+                )
+                return parse(out, ctx.now, ctx.zone)
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
-                if (attempt++ == 1 || (error as? CleanupFailure)?.let { it.permanent && it.message?.contains("denied") == true } == true) return null
+                val authOrDenied = (error as? CleanupFailure)?.let {
+                    it.status == 401 || it.status == 403
+                } == true
+                if (attempt++ == 1 || authOrDenied) return null
             }
         }
     }

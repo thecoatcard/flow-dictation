@@ -100,7 +100,14 @@ export async function editSelection(
         return out;
       } catch (e) {
         const kind = classifyError(e);
-        if (attempt === 1 || ctl.signal.aborted || kind === 'bad-key' || kind === 'quota') throw e;
+        if (
+          attempt === 1 ||
+          ctl.signal.aborted ||
+          kind === 'bad-key' ||
+          kind === 'quota' ||
+          (e as { outcomeUnknown?: boolean })?.outcomeUnknown
+        )
+          throw e;
       }
     }
   } catch (e) {

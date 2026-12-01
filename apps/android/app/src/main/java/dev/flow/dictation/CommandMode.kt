@@ -40,15 +40,28 @@ object CommandMode {
         deleteRequest.matches(instruction.lowercase().replace(Regex("[^\\p{L}\\p{N}' ]+"), " ").replace(Regex("\\s+"), " ").trim())
 
     /** The text to put back ("" removes the selection), or null when it could not be done safely (leave the user's text alone). */
-    suspend fun edit(selection: String, instruction: String, hindi: HindiOutput, key: String, onReject: (String) -> Unit = {}): String? {
+    suspend fun edit(
+        selection: String,
+        instruction: String,
+        hindi: HindiOutput,
+        credentials: GatewayCredentials,
+        onReject: (String) -> Unit = {},
+    ): String? {
         if (selection.isBlank() || instruction.isBlank()) { onReject("blank"); return null }
         if (isDeleteRequest(instruction)) return ""
         if (selection.length > MAX_SELECTION_CHARS) { onReject("too-long"); return null }
-        val editor = GeminiEditor(key)
+        val editor = GeminiEditor(credentials)
+        val idempotencyKey = java.util.UUID.randomUUID().toString()
         var attempt = 0
         while (true) {
             try {
-                val out = editor.edit(prompt(hindi), message(selection, instruction), TIMEOUT_MS).trim()
+                val out = editor.edit(
+                    system = prompt(hindi),
+                    transcript = message(selection, instruction),
+                    operation = GatewayProtocol.OPERATION_COMMAND,
+                    timeoutMs = TIMEOUT_MS,
+                    idempotencyKey = idempotencyKey,
+                ).trim()
                 val reason = rejection(selection, out)
                 if (reason != null) onReject(reason)
                 return if (reason == null) out else null

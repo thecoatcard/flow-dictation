@@ -2,7 +2,6 @@ package dev.flow.dictation
 
 import android.content.Context
 import android.graphics.Canvas
-import android.graphics.Color
 import android.graphics.Paint
 import android.os.SystemClock
 import android.view.View
@@ -21,7 +20,7 @@ class WaveformView(context: Context) : View(context) {
     private var lastPush = 0L
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         strokeCap = Paint.Cap.ROUND
-        color = Color.WHITE
+        color = context.getColor(R.color.ds_primary)
     }
 
     override fun onDraw(canvas: Canvas) {

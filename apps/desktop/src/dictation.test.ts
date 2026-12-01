@@ -440,6 +440,19 @@ describe('Dictation', () => {
       expect(d.lastText).toBe('A short one.');
     });
 
+    it('copies the selection at key-down, once, before the speech ends', async () => {
+      const { d, calls } = cmdSetup('Some text.', 'Other.');
+      let copies = 0;
+      const inserter = (d as unknown as { d: { inserter: { copySelection: () => Promise<string> } } }).d.inserter;
+      const orig = inserter.copySelection;
+      inserter.copySelection = async () => (copies++, orig());
+      await d.keyDown('command');
+      expect(copies).toBe(1);
+      await d.keyUp();
+      expect(copies).toBe(1);
+      expect(calls).toContain('insert:Other.');
+    });
+
     it('asks for a selection when nothing is selected and changes nothing', async () => {
       const { d, calls, overlays, seen } = cmdSetup('  ', 'x');
       await run(d);

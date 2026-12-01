@@ -8,7 +8,6 @@
     "test": "pnpm --filter @flow/core build && pnpm -r test",
     "typecheck": "pnpm --filter @flow/core build && pnpm -r typecheck",
     "lint": "eslint .",
-    "cleanup": "pnpm --filter @flow/core --silent cleanup",
     "format": "prettier --write ."
   },
   "devDependencies": {

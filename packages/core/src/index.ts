@@ -14,3 +14,4 @@ export * from './memory';
 export * from './format';
 export * from './usage';
 export * from './learn';
+export * from './gateway';

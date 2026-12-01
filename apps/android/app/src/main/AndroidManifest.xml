@@ -26,7 +26,7 @@
         android:fullBackupContent="false"
         android:icon="@drawable/flow_icon"
         android:label="Flow"
-        android:theme="@android:style/Theme.Material.NoActionBar"
+        android:theme="@style/Theme.Flow"
         android:usesCleartextTraffic="false">
         <activity
             android:name=".MainActivity"
@@ -37,6 +37,11 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <activity
+            android:name=".SignInActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode"
+            android:windowSoftInputMode="adjustResize" />
         <service android:name=".FlowBubbleService"
             android:exported="false"
             android:foregroundServiceType="microphone|specialUse">

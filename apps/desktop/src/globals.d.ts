@@ -35,7 +35,8 @@ interface SettingsDto {
     overlayPos: { x: number; y: number } | null;
   };
   hotkeys: Array<{ id: string; label: string }>;
-  hasKey: boolean;
+  signedIn: boolean;
+  email: string;
   secureStorage: boolean;
   packaged: boolean;
 }
@@ -89,6 +90,38 @@ interface UsageDto {
   cost: { stt: number; cleanup: number; total: number };
 }
 
+interface AuthStatusDto {
+  signedIn: boolean;
+  email: string;
+  baseUrl: string;
+  installationId: string;
+  secureStorage: boolean;
+}
+
+interface GatewayUsageBucketDto {
+  event_count: number;
+  counters: Record<string, number>;
+}
+
+interface GatewayUsageSummaryDto {
+  from: string;
+  to: string;
+  observed: GatewayUsageBucketDto;
+  estimated: GatewayUsageBucketDto;
+  missing: { event_count: number };
+}
+
+interface GatewayUsageEventDto {
+  event_id: string;
+  request_id: string;
+  operation: string;
+  status: string;
+  occurred_at: string;
+  latency_ms: number;
+  retries: number;
+  usage: Record<string, unknown> | null;
+}
+
 declare const flowApi: {
   audio: {
     onStart(cb: (deviceId?: string) => void): void;
@@ -139,14 +172,41 @@ declare const flowApi: {
     stop(): void;
     close(): void;
   };
+  login: {
+    requestOtp(payload: { email: string }): Promise<{ ok: boolean; message?: string; error?: string }>;
+    verifyOtp(payload: {
+      email: string;
+      otp: string;
+      referralCode?: string;
+    }): Promise<{ ok: boolean; error?: string }>;
+  };
   settings: {
     recordDebug(seconds: number): Promise<DebugRecordResult>;
     permissions(): Promise<PermissionRowDto[]>;
     get(): Promise<SettingsDto>;
     set(patch: Partial<SettingsDto['app']>): Promise<SettingsDto>;
-    setKey(key: string): Promise<{ ok: boolean; error?: string }>;
-    clearKey(): Promise<void>;
-    testKey(): Promise<{ ok: boolean; message: string }>;
+    gatewayStatus(): Promise<{
+      ok: boolean;
+      status?: 'available' | 'unavailable';
+      capabilities?: { http: boolean; live: boolean };
+      message: string;
+    }>;
+    authRequestOtp(payload: { email: string }): Promise<{ ok: boolean; message?: string; error?: string }>;
+    authVerifyOtp(payload: { email: string; otp: string }): Promise<{ ok: boolean; status?: AuthStatusDto; error?: string }>;
+    authLogout(): Promise<{ ok: boolean }>;
+    authStatus(): Promise<AuthStatusDto>;
+    gatewayUsageSummary(range?: {
+      from?: string;
+      to?: string;
+    }): Promise<{ ok: boolean; summary?: GatewayUsageSummaryDto; error?: string }>;
+    gatewayUsageEvents(opts?: {
+      limit?: number;
+    }): Promise<{
+      ok: boolean;
+      events?: GatewayUsageEventDto[];
+      nextCursor?: string | null;
+      error?: string;
+    }>;
     listMics(): Promise<Array<{ id: string; label: string }>>;
     learnStyle(samples: string[]): Promise<{ ok: boolean; style?: string; error?: string }>;
     exportPersonal(): Promise<{ ok: boolean }>;

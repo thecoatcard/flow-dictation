@@ -25,18 +25,28 @@ import {
   editSelection,
   applyAskResult,
   askFlow,
+  checkGatewayStatus,
   clearReminder,
+  createBackendWarmer,
+  createGatewayCleanupClient,
+  createGatewayLiveConnect,
+  fetchGatewayUsage,
+  fetchGatewayUsageEvents,
   formatWhen,
+  GatewayError,
   removeNote,
   removeReminder,
+  requestGatewayOtp,
   snoozeReminder,
   learnTerms,
-  GeminiCleanupClient,
-  geminiLiveConnect,
   processTranscript,
   rememberApp,
   SttSession,
   type AppSettings,
+  type CleanupClient,
+  type GatewayOperation,
+  type GatewayPlatform,
+  type LiveConnect,
 } from '@flow/core';
 import { activeAppId, activeWindowTitle } from './active-window';
 import { MicCapture } from './capture';
@@ -49,7 +59,10 @@ import { AnswerWindow } from './answer-window';
 import { Overlay } from './overlay-window';
 import { speak, stopSpeaking } from './speech';
 import { checkPermissions, openPermissionSettings } from './permissions';
-import { KeyVault } from './secret';
+import { GatewayVault } from './secret';
+import { GatewaySessionManager } from './gateway-session';
+import { friendlyAuthError } from './auth-errors';
+import { aiAllowed, resolveStartup, SIGN_IN_PROMPT } from './startup';
 import {
   checkForUpdatesNow,
   getUpdateStatus,
@@ -93,14 +106,64 @@ const asset = (file: string) => path.join(__dirname, '..', 'assets', file);
 
 let tray: Tray | null = null;
 let settings: BrowserWindow | null = null;
+let login: BrowserWindow | null = null;
+/** Set at startup: shows the sign-in window. */
+let signedInNow: () => boolean = () => false;
 
 interface Services {
   store: ConfigStore;
-  vault: KeyVault;
+  gateway: GatewayVault;
+  auth: GatewaySessionManager;
   mic: MicCapture;
   usage: UsageStore;
   history: HistoryStore;
   memory: MemoryStore;
+}
+
+const PROD_GATEWAY_URL = 'https://aimagicbackend.onrender.com';
+// The env override is for development only; a packaged app always talks to the real backend.
+const DEFAULT_GATEWAY_URL =
+  (!app.isPackaged && process.env.AIMAGIC_API_URL?.trim()) || PROD_GATEWAY_URL;
+
+/** Gate for the hotkeys: when signed out, say so on the pill and bring the sign-in window forward. */
+function requireSignIn(svc: Pick<Services, 'auth'>, overlay: Overlay): boolean {
+  return aiAllowed(svc.auth, () => {
+    overlay.show({ state: 'error', message: SIGN_IN_PROMPT });
+    openLogin();
+  });
+}
+
+const hasAiAuth = (svc: Pick<Services, 'auth'>): boolean => svc.auth.isSignedIn();
+
+function makeLiveConnect(svc: Pick<Services, 'auth'>): LiveConnect {
+  return createGatewayLiveConnect(svc.auth.clientConfig());
+}
+
+const warmer = createBackendWarmer(DEFAULT_GATEWAY_URL);
+
+function makeCleanupClient(
+  svc: Pick<Services, 'auth'>,
+  operation: GatewayOperation,
+  onUsage?: (u: { inputTokens: number; outputTokens: number }) => void,
+): CleanupClient {
+  return createGatewayCleanupClient(svc.auth.clientConfig(), { operation, onUsage });
+}
+
+function currentGatewayPlatform(): GatewayPlatform {
+  if (process.platform === 'win32') return 'windows';
+  if (process.platform === 'darwin') return 'macos';
+  return 'linux';
+}
+
+function authStatusView(svc: Pick<Services, 'auth' | 'gateway'>): AuthStatusDto {
+  const gw = svc.gateway.get();
+  return {
+    signedIn: gw !== null,
+    email: gw?.email ?? '',
+    baseUrl: gw?.baseUrl ?? '',
+    installationId: gw?.installationId ?? '',
+    secureStorage: svc.gateway.available,
+  };
 }
 
 function openSettings(): void {
@@ -117,7 +180,7 @@ function openSettings(): void {
     show: false, // shown once painted, so there is no white flash before the dark theme applies
     title: `${APP_NAME} Settings`,
     icon: asset('icon.png'),
-    backgroundColor: nativeTheme.shouldUseDarkColors ? '#121417' : '#eceff2',
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#05080f' : '#fcfcfd',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -130,6 +193,49 @@ function openSettings(): void {
   void win.loadFile(path.join(__dirname, 'settings.html'));
 }
 
+/** The dedicated sign-in window. One at a time; asking again just brings it to the front. */
+function openLogin(): void {
+  if (login && !login.isDestroyed()) {
+    if (login.isMinimized()) login.restore();
+    login.show();
+    login.focus();
+    return;
+  }
+  const win = new BrowserWindow({
+    width: 480,
+    height: 680,
+    resizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    show: false,
+    center: true,
+    title: `Sign in to ${APP_NAME}`,
+    icon: asset('icon.png'),
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#05080f' : '#fcfcfd',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      sandbox: true,
+    },
+  });
+  login = win;
+  win.setMenuBarVisibility(false);
+  win.once('ready-to-show', () => {
+    win.show();
+    win.focus();
+  });
+  win.on('closed', () => {
+    if (login === win) login = null;
+  });
+  void win.loadFile(path.join(__dirname, 'login.html'));
+}
+
+/** Tray click, second launch, floating icon: settings when signed in, the sign-in window when not. */
+function openApp(): void {
+  if (signedInNow()) openSettings();
+  else openLogin();
+}
+
 function createTray(dictation: Dictation): void {
   tray = new Tray(asset(process.platform === 'win32' ? 'tray.ico' : 'tray.png'));
   tray.setToolTip(APP_NAME);
@@ -139,11 +245,11 @@ function createTray(dictation: Dictation): void {
         label: 'Copy last dictation',
         click: () => dictation.lastText && clipboard.writeText(dictation.lastText),
       },
-      { label: 'Settings…', click: openSettings },
+      { label: 'Settings…', click: openApp },
       {
         label: 'Check for updates',
         click: () => {
-          openSettings();
+          openApp();
           settings?.webContents.send('settings:page', 'updates');
           void checkForUpdatesNow();
         },
@@ -152,17 +258,16 @@ function createTray(dictation: Dictation): void {
       { label: 'Quit', click: () => app.quit() },
     ]),
   );
-  tray.on('click', openSettings);
+  tray.on('click', openApp);
+}
+
+/** Safe text for a gateway failure. Never includes tokens. */
+function gatewayErrText(e: unknown): string {
+  if (e instanceof GatewayError) return e.message || `Request failed (${e.status ?? 'unknown'}).`;
+  return classifyError(e) === 'other' ? errText(e) : friendlyMessage(e);
 }
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : 'Something went wrong.');
-
-/** Dictionary terms as STT hints (capped; the cleanup prompt carries the full list). */
-const vocabulary = (store: ConfigStore): string[] =>
-  store
-    .get()
-    .dictionary.slice(0, 100)
-    .map((d) => d.term);
 
 /** Mutes the PC's output while recording and restores it, only if this app did the muting. */
 function ducking(enabled: () => boolean): { begin(): void; end(): void } {
@@ -197,18 +302,18 @@ function restoreOnQuit(media: { begin(): void; end(): void }): { begin(): void; 
 }
 
 function createDictation(
-  { store, vault, mic, usage, history, memory }: Services,
+  svc: Services,
   overlay: Overlay,
   answers: AnswerWindow,
 ): Dictation {
+  const { store, mic, usage, history, memory } = svc;
   const inserter = new Inserter();
   return new Dictation({
     mic: {
       start: (onChunk) => mic.start(onChunk, store.get().app.micDeviceId || undefined),
       stop: () => mic.stop(),
     },
-    newStt: () =>
-      new SttSession(geminiLiveConnect(vault.get(), store.get().models.stt, vocabulary(store))),
+    newStt: () => new SttSession(makeLiveConnect(svc)),
     activeApp: async () => {
       const id = await activeAppId();
       if (id && store.get().app.recentApps[0] !== id)
@@ -218,9 +323,7 @@ function createDictation(
     command: (selection, instruction) =>
       editSelection(selection, instruction, {
         config: store.get(),
-        client: new GeminiCleanupClient(vault.get(), store.get().models.cleanup, (u) =>
-          usage.add(u),
-        ),
+        client: makeCleanupClient(svc, 'dictation_command', (u) => usage.add(u)),
         onError: (e) => debugLog('command-error', { kind: classifyError(e) }),
         onReject: (reason) => debugLog('command-reject', { reason }),
       }),
@@ -233,9 +336,7 @@ function createDictation(
         { now, notes: m.notes, reminders: m.reminders, useNotes: store.get().app.askUsesNotes },
         {
           config: store.get(),
-          client: new GeminiCleanupClient(vault.get(), store.get().models.cleanup, (u) =>
-            usage.add(u),
-          ),
+          client: makeCleanupClient(svc, 'dictation_ask', (u) => usage.add(u)),
           onError: (e) => debugLog('ask-error', { kind: classifyError(e) }),
         },
       );
@@ -254,13 +355,15 @@ function createDictation(
         config: store.get(),
         appId,
         context: { app: appId, title },
-        client: new GeminiCleanupClient(vault.get(), store.get().models.cleanup, (u) =>
-          usage.add(u),
-        ),
+        client: makeCleanupClient(svc, 'dictation_cleanup', (u) => usage.add(u)),
+        isWarming: warmer.isWarming,
         onError: (e) => debugLog('cleanup-error', { kind: classifyError(e) }),
       }),
     inserter,
-    overlay: (s) => overlay.show(s),
+    overlay: (s) => {
+      if (s.state === 'listening') warmer.ping(); // wake a sleeping backend while the user speaks
+      overlay.show(s);
+    },
     log: debugLog,
     now: Date.now,
     recordUsage: (u) => usage.add(u),
@@ -276,13 +379,12 @@ function createDictation(
 }
 
 /** Settings "debug record" button: record N seconds, show the final transcript. */
-function registerDebugRecord({ store, vault, mic }: Services, dictation: Dictation): void {
+function registerDebugRecord(svc: Services, dictation: Dictation): void {
+  const { store, mic } = svc;
   ipcMain.handle('debug:record', async (_e, seconds: number): Promise<DebugRecordResult> => {
     if (dictation.state !== 'idle') return { ok: false, error: 'Busy' };
-    if (!vault.has()) return { ok: false, error: 'Add your API key first.' };
-    const stt = new SttSession(
-      geminiLiveConnect(vault.get(), store.get().models.stt, vocabulary(store)),
-    );
+    if (!hasAiAuth(svc)) return { ok: false, error: 'Sign in to AiMagic first.' };
+    const stt = new SttSession(makeLiveConnect(svc));
     try {
       await mic.start((chunk) => stt.pushAudio(chunk), store.get().app.micDeviceId || undefined);
       await new Promise((r) => setTimeout(r, Math.min(Math.max(seconds, 1), 30) * 1000));
@@ -302,10 +404,8 @@ function applyAutostart(enabled: boolean): void {
   if (app.isPackaged) app.setLoginItemSettings({ openAtLogin: enabled, path: process.execPath });
 }
 
-function registerSettings(
-  { store, vault, mic, usage, history, memory }: Services,
-  overlay: Overlay,
-): void {
+function registerSettings(svc: Services, overlay: Overlay): void {
+  const { store, gateway, auth, mic, usage, history, memory } = svc;
   ipcMain.handle('memory:get', () => memory.get());
   ipcMain.handle('memory:remove-note', (_e, id: unknown) => {
     if (typeof id === 'string') memory.set(removeNote(memory.get(), id));
@@ -347,13 +447,17 @@ function registerSettings(
     const { month, totals } = usage.current();
     return { month, totals, cost: estimateCost(totals, store.get().app.sttUsdPerHour) };
   });
-  const view = (): SettingsDto => ({
-    app: { ...store.get().app, hotkey: store.get().app.hotkey || DEFAULT_HOTKEY },
-    hotkeys: HOTKEYS,
-    hasKey: vault.has(),
-    secureStorage: vault.available,
-    packaged: app.isPackaged,
-  });
+  const view = (): SettingsDto => {
+    const gw = gateway.get();
+    return {
+      app: { ...store.get().app, hotkey: store.get().app.hotkey || DEFAULT_HOTKEY },
+      hotkeys: HOTKEYS,
+      signedIn: gw !== null,
+      email: gw?.email ?? '',
+      secureStorage: gateway.available,
+      packaged: app.isPackaged,
+    };
+  };
   ipcMain.handle('settings:get', view);
   ipcMain.handle('settings:set', (_e, patch: Partial<AppSettings>) => {
     store.update((c) => {
@@ -369,27 +473,92 @@ function registerSettings(
     if ('overlay' in patch || 'overlayPos' in patch) overlay.refresh();
     return view();
   });
-  ipcMain.handle('key:set', (_e, key: unknown) => {
-    if (typeof key !== 'string' || key.trim().length < 10)
-      return { ok: false, error: 'That does not look like an API key.' };
+  ipcMain.handle('auth:status', () => authStatusView(svc));
+  ipcMain.handle('auth:request-otp', async (_e, raw: unknown) => {
+    const email = typeof raw === 'object' && raw !== null ? (raw as { email?: unknown }).email : '';
+    if (typeof email !== 'string' || !/^\S+@\S+\.\S+$/.test(email.trim()))
+      return { ok: false, error: 'Enter a valid email address.' };
     try {
-      vault.set(key);
-      return { ok: true };
+      await requestGatewayOtp(DEFAULT_GATEWAY_URL, email);
+      return { ok: true, message: 'Code sent. Check your email.' };
     } catch (e) {
-      return { ok: false, error: e instanceof Error ? e.message : 'Could not save the key.' };
+      return { ok: false, error: friendlyAuthError(e) };
     }
   });
-  ipcMain.handle('key:clear', () => vault.clear());
-  ipcMain.handle('key:test', async () => {
-    if (!vault.has()) return { ok: false, message: 'No API key saved.' };
+  ipcMain.handle('auth:verify-otp', async (_e, raw: unknown) => {
+    const r = (typeof raw === 'object' && raw !== null ? raw : {}) as {
+      email?: unknown;
+      otp?: unknown;
+      referralCode?: unknown;
+    };
+    if (typeof r.email !== 'string' || typeof r.otp !== 'string')
+      return { ok: false, error: 'Enter your email and the code.' };
+    if (!gateway.available)
+      return { ok: false, error: 'Secure storage is not available on this PC, so you cannot sign in.' };
     try {
-      await new GeminiCleanupClient(vault.get(), store.get().models.cleanup).generate(
-        'Reply with the single word OK.',
-        'ping',
-      );
-      return { ok: true, message: 'Key works.' };
+      await auth.signIn(DEFAULT_GATEWAY_URL, {
+        email: r.email,
+        otp: r.otp,
+        platform: currentGatewayPlatform(),
+        version: app.getVersion(),
+        referralCode: typeof r.referralCode === 'string' ? r.referralCode : undefined,
+      });
+      if (login && !login.isDestroyed()) login.close();
+      // First run: carry on into setup.
+      if (!store.get().app.guideDismissed) openSettings();
+      return { ok: true, status: authStatusView(svc) };
     } catch (e) {
-      return { ok: false, message: friendlyMessage(e) };
+      return { ok: false, error: friendlyAuthError(e) };
+    }
+  });
+  ipcMain.handle('auth:logout', async () => {
+    await auth.logout();
+    // Signed out: the sign-in window comes back, and the settings window gets out of the way.
+    if (settings && !settings.isDestroyed()) settings.close();
+    openLogin();
+    return { ok: true };
+  });
+  ipcMain.handle('gateway:status', async () => {
+    if (!auth.isSignedIn()) return { ok: false, message: 'Sign in first.' };
+    try {
+      const res = await checkGatewayStatus(auth.clientConfig());
+      return {
+        ok: res.status === 'available',
+        status: res.status,
+        capabilities: res.capabilities,
+        message:
+          res.status === 'available'
+            ? `Connected (HTTP: ${res.capabilities.http ? 'on' : 'off'}, Live: ${res.capabilities.live ? 'on' : 'off'}).`
+            : 'The AI service is currently unavailable.',
+      };
+    } catch (e) {
+      return { ok: false, message: gatewayErrText(e) };
+    }
+  });
+  ipcMain.handle('usage:gateway-summary', async (_e, range: unknown) => {
+    const r = (typeof range === 'object' && range !== null ? range : {}) as {
+      from?: unknown;
+      to?: unknown;
+    };
+    const params = {
+      ...(typeof r.from === 'string' ? { from: r.from } : {}),
+      ...(typeof r.to === 'string' ? { to: r.to } : {}),
+    };
+    try {
+      const summary = await auth.call((base, token) => fetchGatewayUsage(base, token, params));
+      return { ok: true, summary };
+    } catch (e) {
+      return { ok: false, error: gatewayErrText(e) };
+    }
+  });
+  ipcMain.handle('usage:gateway-events', async (_e, opts: unknown) => {
+    const limit = typeof opts === 'object' && opts !== null ? (opts as { limit?: unknown }).limit : 0;
+    const params = typeof limit === 'number' && limit > 0 ? { limit: Math.min(limit, 100) } : {};
+    try {
+      const res = await auth.call((base, token) => fetchGatewayUsageEvents(base, token, params));
+      return { ok: true, events: res.events, nextCursor: res.next_cursor };
+    } catch (e) {
+      return { ok: false, error: gatewayErrText(e) };
     }
   });
   ipcMain.handle('mics:list', () => mic.listDevices());
@@ -426,13 +595,13 @@ function registerSettings(
     return personal();
   });
 
-  // One-time call: samples are sent to Google, summarized, and never stored.
+  // One-time call: samples are summarized and never stored.
   ipcMain.handle('style:learn', async (_e, samples: unknown) => {
-    if (!vault.has()) return { ok: false, error: 'Add your API key first.' };
+    if (!hasAiAuth(svc)) return { ok: false, error: 'Sign in to AiMagic first.' };
     if (!Array.isArray(samples) || samples.some((s) => typeof s !== 'string'))
       return { ok: false, error: 'Add at least one writing sample.' };
     try {
-      const client = new GeminiCleanupClient(vault.get(), store.get().models.cleanup);
+      const client = makeCleanupClient(svc, 'dictation_cleanup');
       return { ok: true, style: await summarizeStyle(samples as string[], client) };
     } catch (e) {
       return { ok: false, error: classifyError(e) === 'other' ? errText(e) : friendlyMessage(e) };
@@ -459,7 +628,7 @@ function registerSettings(
     try {
       if ((await stat(file)).size > 1_000_000) throw new Error('File is too large.');
       const next = importPersonalization(store.get(), JSON.parse(await readFile(file, 'utf8')));
-      store.update((c) => Object.assign(c, { ...next, app: c.app, models: c.models }));
+      store.update((c) => Object.assign(c, { ...next, app: c.app }));
       return { ok: true, personal: personal() };
     } catch (e) {
       return { ok: false, error: errText(e) };
@@ -470,7 +639,7 @@ function registerSettings(
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
-  app.on('second-instance', openSettings);
+  app.on('second-instance', openApp);
   // Tray app: keep running when the settings window closes.
   app.on('window-all-closed', () => undefined);
   app.on('will-quit', () => {
@@ -480,9 +649,11 @@ if (!app.requestSingleInstanceLock()) {
   });
   void app.whenReady().then(() => {
     const dir = app.getPath('userData');
+    const gateway = new GatewayVault(path.join(dir, 'gateway-session.bin'));
     const svc: Services = {
       store: new ConfigStore(path.join(dir, 'flow-config.json')),
-      vault: new KeyVault(path.join(dir, 'api-key.bin')),
+      gateway,
+      auth: new GatewaySessionManager(gateway, undefined, undefined, [DEFAULT_GATEWAY_URL]),
       mic: new MicCapture(),
       usage: new UsageStore(path.join(dir, 'usage.json')),
       history: new HistoryStore(path.join(dir, 'history.json')),
@@ -502,7 +673,7 @@ if (!app.requestSingleInstanceLock()) {
       mode: () => svc.store.get().app.overlay,
       savedPos: () => svc.store.get().app.overlayPos,
       savePos: (p) => svc.store.update((c) => (c.app.overlayPos = p)),
-      onClick: openSettings,
+      onClick: openApp,
       pending: () => watcher.due().length,
       onHover: (on) => answers.peek(on),
     });
@@ -539,7 +710,11 @@ if (!app.requestSingleInstanceLock()) {
       overlay.reassert();
       answers.reassert();
     };
+    // Wake the free-tier backend now, again on resume, and every 10 minutes while Flow runs. Failures are ignored.
+    warmer.ping();
+    setInterval(() => warmer.ping(), 10 * 60_000).unref();
     powerMonitor.on('resume', () => {
+      warmer.ping();
       watcher.check();
       reassert();
     });
@@ -560,10 +735,7 @@ if (!app.requestSingleInstanceLock()) {
         },
         keyUp: () => dictation.keyUp(),
         keyDown: async () => {
-          if (!svc.vault.has()) {
-            overlay.show({ state: 'error', message: 'Add your API key in Settings' });
-            return openSettings();
-          }
+          if (!requireSignIn(svc, overlay)) return;
           return dictation.keyDown();
         },
       },
@@ -578,10 +750,7 @@ if (!app.requestSingleInstanceLock()) {
         },
         keyUp: () => dictation.keyUp(),
         keyDown: async () => {
-          if (!svc.vault.has()) {
-            overlay.show({ state: 'error', message: 'Add your API key in Settings' });
-            return openSettings();
-          }
+          if (!requireSignIn(svc, overlay)) return;
           return dictation.keyDown('command');
         },
       },
@@ -599,10 +768,7 @@ if (!app.requestSingleInstanceLock()) {
         },
         keyUp: () => dictation.keyUp(),
         keyDown: async () => {
-          if (!svc.vault.has()) {
-            overlay.show({ state: 'error', message: 'Add your API key in Settings' });
-            return openSettings();
-          }
+          if (!requireSignIn(svc, overlay)) return;
           return dictation.keyDown('ask');
         },
       },
@@ -645,6 +811,10 @@ if (!app.requestSingleInstanceLock()) {
     createTray(dictation);
     startAutoUpdate();
     overlay.refresh(); // briefly shows the idle icon; the renderer fades it after inactivity
-    if (!svc.vault.has()) openSettings(); // first run: go straight to setup
+    signedInNow = () => svc.auth.isSignedIn();
+    // Restore the saved session and refresh it quietly. No valid session: the sign-in window comes first.
+    void resolveStartup(svc.auth).then((outcome) => {
+      if (outcome === 'sign-in') openLogin();
+    });
   });
 }

@@ -5,6 +5,7 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import java.security.KeyStore
+import java.util.UUID
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -166,34 +167,130 @@ class FlowSettings(context: Context) {
         outputLanguage, smartFormatting,
     )
 
-    fun apiKey(): String? {
-        val stored = prefs.getString("api-key", null) ?: return null
+    var gatewayBaseUrl: String
+        get() = prefs.getString("gateway-base-url", DEFAULT_GATEWAY_URL).orEmpty().ifBlank { DEFAULT_GATEWAY_URL }
+        set(value) { prefs.edit().putString("gateway-base-url", GatewayProtocol.normalizeBaseUrl(value)).apply() }
+
+    /** Signed-in AiMagic account email, or empty string when logged out. */
+    var accountEmail: String
+        get() = prefs.getString(KEY_ACCOUNT_EMAIL, "").orEmpty()
+        set(value) { prefs.edit().putString(KEY_ACCOUNT_EMAIL, value.trim()).apply() }
+
+    /** Server-assigned installation identifier (falls back to a local UUID if not yet signed in). */
+    var installationId: String
+        get() {
+            val existing = prefs.getString(KEY_INSTALLATION_ID, null)
+            if (!existing.isNullOrBlank()) return existing
+            val created = UUID.randomUUID().toString()
+            prefs.edit().putString(KEY_INSTALLATION_ID, created).apply()
+            return created
+        }
+        set(value) {
+            val clean = value.trim()
+            if (clean.isNotEmpty()) {
+                prefs.edit().putString(KEY_INSTALLATION_ID, clean).apply()
+            }
+        }
+
+    fun gatewayAccessToken(): String? = decryptSecret(KEY_ACCESS_TOKEN)
+
+    fun gatewayRefreshToken(): String? = decryptSecret(KEY_REFRESH_TOKEN)
+
+    /** True when the user has an active AiMagic installation session. */
+    fun isLoggedIn(): Boolean =
+        prefs.contains(KEY_ACCESS_TOKEN) &&
+            accountEmail.isNotBlank() &&
+            !prefs.getString(KEY_INSTALLATION_ID, null).isNullOrBlank()
+
+    fun gatewayCredentials(): GatewayCredentials? {
+        if (!isLoggedIn()) return null
+        val token = gatewayAccessToken() ?: return null
+        val url = try { GatewayProtocol.normalizeBaseUrl(gatewayBaseUrl) } catch (_: Exception) { return null }
+        return GatewayCredentials(
+            baseUrl = url,
+            accessToken = token,
+            installationId = installationId,
+            refreshToken = gatewayRefreshToken(),
+            tokenProvider = { gatewayAccessToken() },
+            onTokensRefreshed = { refreshed -> applyRefreshedSession(refreshed) },
+        )
+    }
+
+    fun saveInstallationSession(
+        baseUrl: String,
+        session: InstallationSessionResponse,
+        fallbackEmail: String = "",
+    ) {
+        val normalizedUrl = GatewayProtocol.normalizeBaseUrl(baseUrl)
+        val trimmedAccess = session.accessToken.trim()
+        val trimmedRefresh = session.refreshToken.trim()
+        val trimmedInstall = session.installationId.trim()
+        require(trimmedAccess.isNotEmpty()) { "Missing gateway access token." }
+        require(trimmedRefresh.isNotEmpty()) { "Missing gateway refresh token." }
+        require(trimmedInstall.isNotEmpty()) { "Missing installation ID." }
+        val email = session.user?.email?.trim()?.takeIf(String::isNotEmpty) ?: fallbackEmail.trim()
+        val edit = prefs.edit()
+            .putString("gateway-base-url", normalizedUrl)
+            .putString(KEY_INSTALLATION_ID, trimmedInstall)
+            .putString(KEY_ACCOUNT_EMAIL, email)
+            .putString(KEY_ACCESS_TOKEN, encryptSecret(trimmedAccess))
+            .putString(KEY_REFRESH_TOKEN, encryptSecret(trimmedRefresh))
+            .remove("api-key")
+        edit.apply()
+    }
+
+    fun applyRefreshedSession(session: InstallationSessionResponse) {
+        val trimmedAccess = session.accessToken.trim()
+        val trimmedRefresh = session.refreshToken.trim()
+        if (trimmedAccess.isEmpty() || trimmedRefresh.isEmpty()) return
+        val edit = prefs.edit()
+            .putString(KEY_ACCESS_TOKEN, encryptSecret(trimmedAccess))
+            .putString(KEY_REFRESH_TOKEN, encryptSecret(trimmedRefresh))
+        session.installationId.trim().takeIf(String::isNotEmpty)?.let {
+            edit.putString(KEY_INSTALLATION_ID, it)
+        }
+        session.user?.email?.trim()?.takeIf(String::isNotEmpty)?.let {
+            edit.putString(KEY_ACCOUNT_EMAIL, it)
+        }
+        edit.apply()
+    }
+
+    fun clearSession() {
+        prefs.edit()
+            .remove(KEY_ACCESS_TOKEN)
+            .remove(KEY_REFRESH_TOKEN)
+            .remove(KEY_ACCOUNT_EMAIL)
+            .remove(KEY_INSTALLATION_ID)
+            .remove("api-key")
+            .apply()
+    }
+
+    fun clearGatewaySession() = clearSession()
+
+    private fun encryptSecret(value: String): String {
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, secretKey())
+        val stored = cipher.iv + cipher.doFinal(value.toByteArray(Charsets.UTF_8))
+        return Base64.encodeToString(stored, Base64.NO_WRAP)
+    }
+
+    private fun decryptSecret(prefKey: String): String? {
+        val stored = prefs.getString(prefKey, null) ?: return null
         return try {
             val bytes = Base64.decode(stored, Base64.NO_WRAP)
+            if (bytes.size <= 12) return null
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.DECRYPT_MODE, secretKey(), GCMParameterSpec(128, bytes.copyOfRange(0, 12)))
             String(cipher.doFinal(bytes.copyOfRange(12, bytes.size)), Charsets.UTF_8)
         } catch (_: Exception) { null }
     }
 
-    fun hasApiKey(): Boolean = prefs.contains("api-key")
-
-    fun saveApiKey(value: String) {
-        require(value.trim().length >= 10) { "Enter a valid Google API key." }
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.ENCRYPT_MODE, secretKey())
-        val stored = cipher.iv + cipher.doFinal(value.trim().toByteArray(Charsets.UTF_8))
-        prefs.edit().putString("api-key", Base64.encodeToString(stored, Base64.NO_WRAP)).apply()
-    }
-
-    fun clearApiKey() { prefs.edit().remove("api-key").apply() }
-
     private fun secretKey(): SecretKey {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        (store.getKey("flow-api-key", null) as? SecretKey)?.let { return it }
+        (store.getKey(KEYSTORE_ALIAS, null) as? SecretKey)?.let { return it }
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
         generator.init(
-            KeyGenParameterSpec.Builder("flow-api-key", KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+            KeyGenParameterSpec.Builder(KEYSTORE_ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
                 .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
                 .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
                 .build()
@@ -203,4 +300,13 @@ class FlowSettings(context: Context) {
 
     private inline fun <reified T : Enum<T>> enumValue(raw: String?, fallback: T): T =
         enumValues<T>().firstOrNull { it.name == raw } ?: fallback
+
+    companion object {
+        const val DEFAULT_GATEWAY_URL = "https://aimagicbackend.onrender.com"
+        private const val KEYSTORE_ALIAS = "flow-gateway-secret"
+        private const val KEY_ACCESS_TOKEN = "gateway-access-token"
+        private const val KEY_REFRESH_TOKEN = "gateway-refresh-token"
+        private const val KEY_ACCOUNT_EMAIL = "gateway-account-email"
+        private const val KEY_INSTALLATION_ID = "gateway-installation-id"
+    }
 }

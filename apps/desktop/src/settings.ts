@@ -187,22 +187,22 @@
     mic.value = s.app.micDeviceId;
     $<HTMLInputElement>('rate').value = String(s.app.sttUsdPerHour);
 
-    $('keychip').className = `chip ${s.hasKey ? 'ok' : 'warn'}`;
-    $('keychiptext').textContent = s.hasKey ? 'Key saved' : 'No key yet';
-    ($('savekey') as HTMLButtonElement).disabled = !s.secureStorage;
+    $('keychip').className = `chip ${s.signedIn ? 'ok' : 'warn'}`;
+    $('keychiptext').textContent = s.signedIn ? `Signed in as ${s.email || 'you'}` : 'Not signed in';
+    $('signin-form').hidden = s.signedIn;
+    ($('testkey') as HTMLButtonElement).hidden = !s.signedIn;
+    ($('signout') as HTMLButtonElement).hidden = !s.signedIn;
+    ($('sendotp') as HTMLButtonElement).disabled = !s.secureStorage;
+    ($('verifyotp') as HTMLButtonElement).disabled = !s.secureStorage;
     if (!s.secureStorage)
-      say(
-        $('keymsg'),
-        'Secure storage is not available on this PC, so a key cannot be saved.',
-        true,
-      );
+      say($('keymsg'), 'Secure storage is not available on this PC, so you cannot sign in.', true);
 
     const label =
       s.hotkeys.find((h) => h.id === s.app.hotkey)?.label ?? s.app.hotkey ?? 'your hotkey';
-    $('raildot').className = `dot ${s.hasKey ? 'ok' : 'warn'}`;
-    $('railtext').textContent = s.hasKey
+    $('raildot').className = `dot ${s.signedIn ? 'ok' : 'warn'}`;
+    $('railtext').textContent = s.signedIn
       ? `${s.app.hotkey === 'F23' ? 'Tap' : s.app.mode === 'hold' ? 'Hold' : 'Press'} ${label} to dictate`
-      : 'Add your API key to start';
+      : 'Sign in to start';
   }
 
   hotkey.addEventListener('change', () => save({ hotkey: hotkey.value }, 'Hotkey saved'));
@@ -347,42 +347,57 @@
       .finally(() => busy(btn, false));
   });
 
-  // ---------- API key ----------
-  const keyInput = $<HTMLInputElement>('key');
-  on('showkey', 'click', () => {
-    const show = keyInput.type === 'password';
-    keyInput.type = show ? 'text' : 'password';
-    $('showkey').textContent = show ? 'Hide' : 'Show';
-    $('showkey').setAttribute('aria-pressed', String(show));
+  // ---------- AiMagic account ----------
+  const emailInput = $<HTMLInputElement>('acct-email');
+  const otpInput = $<HTMLInputElement>('acct-otp');
+  on('sendotp', 'click', () => {
+    const btn = $('sendotp');
+    busy(btn, true);
+    say($('keymsg'), '');
+    void api
+      .authRequestOtp({ email: emailInput.value.trim() })
+      .then((r) => {
+        say($('keymsg'), r.ok ? (r.message ?? 'Code sent. Check your email.') : (r.error ?? ''), !r.ok);
+        if (r.ok) otpInput.focus();
+      })
+      .catch(() => say($('keymsg'), 'Could not send the code. Try again.', true))
+      .finally(() => busy(btn, false));
   });
-  on('savekey', 'click', () => {
-    void api.setKey(keyInput.value).then(async (r) => {
-      if (!r.ok) return say($('keymsg'), r.error ?? 'Could not save the key.', true);
-      keyInput.value = '';
-      say($('keymsg'), '');
-      apply(await api.get());
-      toast('Key saved');
-    });
+  on('verifyotp', 'click', () => {
+    const btn = $('verifyotp');
+    busy(btn, true);
+    say($('keymsg'), '');
+    void api
+      .authVerifyOtp({ email: emailInput.value.trim(), otp: otpInput.value.trim() })
+      .then(async (r) => {
+        if (!r.ok) return say($('keymsg'), r.error ?? 'Could not sign in.', true);
+        otpInput.value = '';
+        apply(await api.get());
+        toast('Signed in');
+        renderGatewayUsage();
+      })
+      .catch(() => say($('keymsg'), 'Could not sign in. Try again.', true))
+      .finally(() => busy(btn, false));
   });
   on('testkey', 'click', () => {
     const btn = $('testkey');
     busy(btn, true);
     say($('keymsg'), '');
     void api
-      .testKey()
+      .gatewayStatus()
       .then((r) => {
         $('keychip').className = `chip ${r.ok ? 'ok' : 'bad'}`;
-        $('keychiptext').textContent = r.ok ? 'Key works' : 'Key rejected';
-        say($('keymsg'), r.ok ? 'Key works.' : r.message, !r.ok);
+        say($('keymsg'), r.message, !r.ok);
         if (r.ok) return api.set({ keyTested: true }).then(apply);
       })
-      .catch(() => say($('keymsg'), 'Could not test the key. Try again.', true))
+      .catch(() => say($('keymsg'), 'Could not test the connection. Try again.', true))
       .finally(() => busy(btn, false));
   });
-  on('clearkey', 'click', () => {
-    void api.clearKey().then(async () => {
+  on('signout', 'click', () => {
+    void api.authLogout().then(async () => {
       apply(await api.get());
-      toast('Key removed');
+      renderGatewayUsage();
+      toast('Signed out');
     });
   });
 
@@ -771,11 +786,43 @@
         say(status, total > 0 ? '' : 'No estimated costs this month.');
         $('u-detail').textContent =
           `${u.totals.inputTokens} tokens in and ${u.totals.outputTokens} out. ` +
-          'Cleanup uses Google’s list price of $0.30 / $2.50 per million tokens.';
+          'Estimates use list prices. Your server-tracked usage is shown below.';
       })
       .catch(() => say(status, 'Could not load usage. Try opening this page again.', true));
   }
-  pageHooks['usage'] = renderUsage;
+  const num = (n: number | undefined) => (n ?? 0).toLocaleString();
+  function renderGatewayUsage(): void {
+    const box = $('gw-usage');
+    const status = $('gw-usage-status');
+    say(status, 'Loading…');
+    void api
+      .authStatus()
+      .then((a) => {
+        if (a.signedIn) return api.gatewayUsageSummary();
+        box.hidden = true;
+        $('g-note').textContent = '';
+        say(status, 'Sign in to see your usage.');
+        return null;
+      })
+      .then((r) => {
+        if (!r) return;
+        if (!r.ok || !r.summary) return say(status, r.error ?? 'Could not load usage.', true);
+        const { observed, estimated } = r.summary;
+        const c = (k: string) => (observed.counters[k] ?? 0) + (estimated.counters[k] ?? 0);
+        $('g-req').textContent = num(observed.event_count + estimated.event_count);
+        $('g-in').textContent = num(c('input_tokens'));
+        $('g-out').textContent = num(c('output_tokens'));
+        $('g-note').textContent =
+          estimated.event_count > 0 ? `${num(estimated.event_count)} requests have estimated counts.` : '';
+        box.hidden = false;
+        say(status, '');
+      })
+      .catch(() => say(status, 'Could not load usage. Try again.', true));
+  }
+  pageHooks['usage'] = () => {
+    renderUsage();
+    renderGatewayUsage();
+  };
   on('saverate', 'click', () => {
     const rate = Number($<HTMLInputElement>('rate').value);
     if (!Number.isFinite(rate) || rate < 0) return toast('Enter a price of zero or more', 'err');
@@ -891,22 +938,22 @@
     }
     const steps: Step[] = [
       {
-        title: 'Add your Google API key',
-        desc: 'Flow talks straight to Google with your own key. Paste it in the box below and press Save key.',
-        done: s.hasKey,
+        title: 'Sign in to AiMagic',
+        desc: 'Enter your email, press Send code, then type the code from your email.',
+        done: s.signedIn,
         action: {
-          label: 'Go to the key box',
+          label: 'Go to sign in',
           run: () => {
-            $('key').scrollIntoView({ block: 'center' });
-            $('key').focus();
+            $('acct-email').scrollIntoView({ block: 'center' });
+            $('acct-email').focus();
           },
         },
       },
       {
-        title: 'Test the key',
-        desc: 'Make sure Google accepts it.',
+        title: 'Test the connection',
+        desc: 'Make sure the AI service answers.',
         done: s.app.keyTested,
-        action: { label: 'Test key', disabled: !s.hasKey, run: () => $('testkey').click() },
+        action: { label: 'Test connection', disabled: !s.signedIn, run: () => $('testkey').click() },
       },
       {
         title: 'Check your microphone',

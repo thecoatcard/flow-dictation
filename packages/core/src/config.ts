@@ -53,7 +53,6 @@ export interface AppSettings {
 export interface FlowConfig {
   version: 1;
   app: AppSettings;
-  models: { stt: string; cleanup: string };
   dictionary: DictionaryEntry[];
   /** App id (process name / bundle id, lowercase) -> tone. */
   appTones: Record<string, Tone>;
@@ -98,7 +97,6 @@ export function defaultConfig(): FlowConfig {
       overlay: 'always',
       overlayPos: null,
     },
-    models: { stt: 'gemini-3.5-transcribe-live', cleanup: 'gemini-3.5-flash-lite' },
     dictionary: [],
     appTones: {},
     defaultTone: 'casual',
@@ -148,11 +146,6 @@ export function migrateConfig(raw: unknown): FlowConfig {
       out.app.recentApps = a.recentApps
         .filter((x): x is string => typeof x === 'string' && !!x)
         .slice(0, MAX_RECENT_APPS);
-  }
-  if (isObj(raw.models)) {
-    if (typeof raw.models.stt === 'string' && raw.models.stt) out.models.stt = raw.models.stt;
-    if (typeof raw.models.cleanup === 'string' && raw.models.cleanup)
-      out.models.cleanup = raw.models.cleanup;
   }
   if (Array.isArray(raw.dictionary)) {
     for (const e of raw.dictionary) {

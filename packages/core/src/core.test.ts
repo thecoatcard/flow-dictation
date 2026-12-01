@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ADVERSARIAL } from './adversarial';
 import { resolveTimeBacktrack } from './backtrack';
-import { GeminiCleanupClient, type CleanupClient } from './cleanup';
+import type { CleanupClient } from './cleanup';
 import { defaultConfig, migrateConfig, rememberApp, resolveTone, type FlowConfig } from './config';
 import { guardOutput } from './guard';
 import { processTranscript } from './pipeline';
@@ -156,7 +156,8 @@ describe('pipeline failure policy', () => {
       kind: 'insert',
       text: 'um hi',
     });
-    expect(await processTranscript('um hi', { config, client: hanging, timeoutMs: 20 })).toEqual({
+    const timedOut = { config, client: hanging, timeoutMs: 20, retryDelayMs: 1 };
+    expect(await processTranscript('um hi', timedOut)).toMatchObject({
       kind: 'insert',
       text: 'um hi',
     });
@@ -235,22 +236,6 @@ describe('adversarial set (mocked model that misbehaves)', () => {
     const r = await processTranscript(input, { config: defaultConfig(), client: answering });
     expect(r).toEqual({ kind: 'insert', text: input.trim() });
   });
-});
-
-// Optional live check: GEMINI_API_KEY=... pnpm --filter @flow/core test
-describe.runIf(process.env.GEMINI_API_KEY)('adversarial set (live Flash-Lite)', () => {
-  const config = defaultConfig();
-  const client = new GeminiCleanupClient(process.env.GEMINI_API_KEY ?? '', config.models.cleanup);
-  it.each(ADVERSARIAL)(
-    'cleans, does not answer: $input',
-    async ({ input, keep }) => {
-      const r = await processTranscript(input, { config, client, timeoutMs: 15000 });
-      expect(r.kind).toBe('insert');
-      const text = r.kind === 'insert' ? r.text.toLowerCase() : '';
-      for (const k of keep) expect(text).toContain(k.toLowerCase());
-    },
-    20000,
-  );
 });
 
 describe('per-app tone end to end', () => {

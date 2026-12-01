@@ -11,15 +11,21 @@ class DictationPipelineTest {
         level, Tone.CASUAL, listOf("Spring Boot"), "Concise.", mapOf("my email" to "me@example.com")
     )
 
+    private val unusedCredentials = GatewayCredentials(
+        baseUrl = "https://gateway.example",
+        accessToken = "unused-token-12345",
+        installationId = "install-test-1",
+    )
+
     @Test fun noneKeepsRawWordsAndExpandsDeterministicCommands() = runBlocking {
         val input = "um send it to my email new line thanks"
         assertEquals(
             DictationResult.Insert("um send it to me@example.com\nthanks"),
-            DictationPipeline.process(input, preferences(CleanupLevel.NONE), "unused")
+            DictationPipeline.process(input, preferences(CleanupLevel.NONE), unusedCredentials)
         )
         assertEquals(
             DictationResult.DeleteLast,
-            DictationPipeline.process("Scratch that.", preferences(CleanupLevel.NONE), "unused")
+            DictationPipeline.process("Scratch that.", preferences(CleanupLevel.NONE), unusedCredentials)
         )
     }
 
@@ -62,5 +68,34 @@ class DictationPipelineTest {
             assertTrue(prompt.contains("Spring Boot"))
             assertTrue(prompt.contains("Concise."))
         }
+    }
+
+    @Test fun firstRequestGetsALongerBudgetWhileTheBackendIsWarming() {
+        assertEquals(4_000L, DictationPipeline.attemptBudgetMs(4_000L, warming = false))
+        assertEquals(25_000L, DictationPipeline.attemptBudgetMs(4_000L, warming = true))
+    }
+
+    @Test fun onlyFailuresTheUserCanFixBecomeAWarning() {
+        val rate = DictationPipeline.CleanupNotice().apply { record(CleanupFailure("Rate limit, retry shortly.", permanent = true, status = 429)) }
+        assertEquals("Rate limit, retry shortly.", rate.message)
+        val other = DictationPipeline.CleanupNotice().apply { record(CleanupFailure("Gateway request failed (HTTP 400).", permanent = true, status = 400)) }
+        assertEquals(null, other.message)
+        val slow = DictationPipeline.CleanupNotice().apply { record(CleanupFailure("AiMagic service waking up or unavailable.", permanent = false, timedOut = true)) }
+        assertEquals("AiMagic service waking up or unavailable.", slow.message)
+    }
+
+    @Test fun aHugeDictionaryAndStyleStayUnderTheGatewayLimit() {
+        val big = DictationPreferences(
+            CleanupLevel.LIGHT, Tone.CASUAL, List(3000) { "Term$it | note" }, "y".repeat(20_000), emptyMap()
+        )
+        val prompt = DictationPipeline.prompt(big)
+        assertTrue(prompt.toByteArray().size < 8 * 1024)
+        assertTrue(prompt.contains("Term0"))
+    }
+
+    @Test fun networkFailuresKeepTheirKind() {
+        assertTrue(gatewayIoError(java.net.SocketTimeoutException("timeout")) is java.net.SocketTimeoutException)
+        assertTrue(gatewayIoError(java.net.UnknownHostException("x")) is java.net.ConnectException)
+        assertEquals("Could not reach gateway.", gatewayIoError(java.io.IOException("boom")).message)
     }
 }

@@ -258,7 +258,13 @@ export async function askFlow(
         );
         return parseAskReply(out, ctx.now);
       } catch (e) {
-        if (attempt === 1 || ctl.signal.aborted || classifyError(e) === 'bad-key') throw e;
+        if (
+          attempt === 1 ||
+          ctl.signal.aborted ||
+          classifyError(e) === 'bad-key' ||
+          (e as { outcomeUnknown?: boolean })?.outcomeUnknown
+        )
+          throw e;
       }
     }
   } catch (e) {
