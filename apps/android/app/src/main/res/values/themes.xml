@@ -9,7 +9,6 @@
 
     <style name="Theme.Flow.Base" parent="@android:style/Theme.Material.Light.NoActionBar">
         <item name="android:windowLightStatusBar">true</item>
-        <item name="android:forceDarkAllowed">false</item>
     </style>
 
     <style name="Theme.Flow" parent="Theme.Flow.Base">

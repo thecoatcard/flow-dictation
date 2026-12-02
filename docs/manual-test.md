@@ -1,6 +1,6 @@
 # Manual test checklist
 
-- [ ] First run: Settings > Dictation shows a Get started card whose steps tick off as the key is saved and tested, the mic is checked, and a first dictation is made; Hide removes it and Show again brings it back
+- [ ] First run: Settings > Dictation shows a Get started card whose steps tick off as you sign in and test the gateway connection, the mic is checked, and a first dictation is made; Hide removes it and Show again brings it back
 
 For the exact words to say and what to expect for every feature, see the [testing guide](testing-guide.md).
 
@@ -11,7 +11,7 @@ For the exact words to say and what to expect for every feature, see the [testin
 - [ ] Hovering or dragging defers the fade; dragged position persists after restart
 - [ ] Setup exe opens an installation wizard, installs to the chosen folder, creates shortcuts, and uninstalls cleanly
 
-Launch: `$env:GEMINI_API_KEY="..."; pnpm dev`. Hold right Ctrl (right Option on macOS), speak, release.
+Launch: `pnpm dev`, then sign in with your email code. Hold right Ctrl (right Option on macOS), speak, release.
 
 - [ ] Insert into Notepad / TextEdit
 - [ ] Insert into a browser textbox
@@ -24,7 +24,7 @@ Launch: `$env:GEMINI_API_KEY="..."; pnpm dev`. Hold right Ctrl (right Option on 
 - [ ] Rapid double-press does not double-insert or get stuck
 - [ ] Mic unplugged mid-session shows an error and recovers
 - [ ] No network shows an error, inserts nothing
-- [ ] Wrong API key shows an error, inserts nothing
+- [ ] An expired session prompts for sign-in and inserts nothing
 - [ ] History > Fix: correcting a dictation offers the new names and terms for the dictionary; adding one puts it in Words and tone > Dictionary
 - [ ] "delete that" removes the last insertion
 - [ ] Command Mode: select a paragraph, hold Ctrl+Alt+E, say "make this shorter"; the selection is replaced. With nothing selected it says "Select some text first"

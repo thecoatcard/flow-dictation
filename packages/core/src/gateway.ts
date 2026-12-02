@@ -227,15 +227,39 @@ async function fetchWithAuthRetry(
 ): Promise<Response> {
   const fetchFn = config.fetch ?? globalThis.fetch;
   const token = await resolveAccessToken(config);
-  const res = await fetchFn(url, makeInit(token));
+  const send = async (accessToken: string) => {
+    const init = makeInit(accessToken);
+    try {
+      return await fetchFn(url, init);
+    } catch (cause) {
+      if (init.method === 'POST') {
+        throw new GatewayError('Gateway connection ended before a result was received.', {
+          code: 'OUTCOME_UNKNOWN', outcomeUnknown: true, cause,
+        });
+      }
+      throw cause;
+    }
+  };
+  const res = await send(token);
   if (res.status === 401 && config.onRefresh) {
     const refreshed = await config.onRefresh();
     const nextToken = refreshed?.trim();
     if (nextToken) {
-      return fetchFn(url, makeInit(nextToken));
+      return send(nextToken);
     }
   }
   return res;
+}
+
+async function getGatewayJson(config: GatewayClientConfig, url: string, signal?: AbortSignal) {
+  const response = await fetchWithAuthRetry(config, url, token => ({
+    method: 'GET',
+    headers: { Authorization: `Bearer ${token}` },
+    signal,
+  }));
+  const body = await parseJsonSafe(response);
+  if (!response.ok) throw httpErrorFromBody(response.status, body);
+  return body;
 }
 
 /** Short profile limit is 8 KiB, so stay a little under it. */
@@ -389,10 +413,29 @@ export function createGatewayCleanupClient(
         signal,
       }));
       const body = await parseJsonSafe(res);
+      const stateOnly = res.ok && typeof body.state === 'string' && typeof body.text !== 'string';
+      if (stateOnly || (res.status === 409 && body.code === 'OUTCOME_UNKNOWN')) {
+        const requestId = typeof body.request_id === 'string' ? body.request_id : undefined;
+        let state = typeof body.state === 'string' ? body.state : undefined;
+        if (requestId && !signal?.aborted) {
+          const timeout = AbortSignal.timeout(1500);
+          const lookup = await getGatewayJson(config,
+            `${baseUrl}/v1/ai/requests/${encodeURIComponent(requestId)}`,
+            signal ? AbortSignal.any([signal, timeout]) : timeout,
+          ).catch(() => null);
+          if (lookup?.request_id === requestId && typeof lookup.state === 'string') state = lookup.state;
+        }
+        throw new GatewayError(`No result text available${state ? ` (${state})` : ''}.`, {
+          status: res.status, code: 'OUTCOME_UNKNOWN', requestId, outcomeUnknown: true,
+        });
+      }
       if (!res.ok) throw httpErrorFromBody(res.status, body);
+      if (typeof body.text !== 'string') throw new GatewayError('Gateway response missing text.', {
+        status: res.status, code: 'INVALID_RESPONSE', outcomeUnknown: true,
+      });
       const usage = extractUsage(body.usage);
       if (usage) options.onUsage?.(usage);
-      return typeof body.text === 'string' ? body.text : '';
+      return body.text;
     },
   };
 }
@@ -405,26 +448,24 @@ export async function checkGatewayStatus(
   signal?: AbortSignal,
 ): Promise<GatewayStatusResult> {
   const baseUrl = normalizeBaseUrl(config.baseUrl);
-  const res = await fetchWithAuthRetry(config, `${baseUrl}/v1/ai/status`, (token) => ({
-    method: 'GET',
-    headers: {
-      Authorization: `Bearer ${token}`,
-    },
-    signal,
-  }));
-  const body = await parseJsonSafe(res);
-  if (!res.ok) throw httpErrorFromBody(res.status, body);
-  const caps =
-    typeof body.capabilities === 'object' && body.capabilities !== null
-      ? (body.capabilities as Record<string, unknown>)
-      : {};
+  const body = await getGatewayJson(config, `${baseUrl}/v1/ai/status`, signal);
+  const caps = body.capabilities as Record<string, unknown> | undefined;
+  const discovery = body.status === 'available'
+    ? await getGatewayJson(config, `${baseUrl}/v1/ai/models`, signal)
+    : {};
+  const operations = Array.isArray(discovery.operations) ? discovery.operations : [];
+  const supports = (operation: string, model: string) => operations.some(entry =>
+    entry?.operation === operation && entry.enabled === true && Array.isArray(entry.models) && entry.models.includes(model),
+  );
+  const http = caps?.http === true && supports('dictation_cleanup', 'text_fast');
+  const live = caps?.live === true && supports('dictation_live', 'live_stt');
   return {
-    status: body.status === 'available' ? 'available' : 'unavailable',
+    status: http || live ? 'available' : 'unavailable',
     ...(typeof body.policy_version === 'string' ? { policyVersion: body.policy_version } : {}),
     ...(typeof body.product === 'string' ? { product: body.product } : {}),
     capabilities: {
-      http: Boolean(caps.http),
-      live: Boolean(caps.live),
+      http,
+      live,
     },
   };
 }
@@ -493,9 +534,27 @@ export function createGatewayLiveConnect(
       });
     }
 
+    const deleteLiveSession = () => {
+      void fetchWithAuthRetry(
+        config,
+        `${baseUrl}/v1/ai/live/sessions/${encodeURIComponent(sessionId)}`,
+        (token) => ({
+          method: 'DELETE',
+          headers: { Authorization: `Bearer ${token}` },
+          signal: AbortSignal.timeout(8000),
+        }),
+      ).catch(() => undefined);
+    };
+
     const wsUrl = toWebSocketUrl(baseUrl, connectPath);
-    const ws = createWs(wsUrl, [subprotocol, `ticket.${ticket}`]);
-    ws.binaryType = 'arraybuffer';
+    let ws: GatewayWebSocketLike;
+    try {
+      ws = createWs(wsUrl, [subprotocol, `ticket.${ticket}`]);
+      ws.binaryType = 'arraybuffer';
+    } catch (error) {
+      deleteLiveSession();
+      throw error;
+    }
 
     let closedByClient = false;
 
@@ -513,6 +572,7 @@ export function createGatewayLiveConnect(
       close() {
         if (closedByClient) return;
         closedByClient = true;
+        deleteLiveSession();
         try {
           if (ws.readyState === WS_OPEN) {
             ws.send(JSON.stringify({ type: 'close' }));
@@ -550,6 +610,7 @@ export function createGatewayLiveConnect(
         if (settled) return;
         settled = true;
         clearTimeout(timer);
+        adapter.close();
         reject(err);
       };
 

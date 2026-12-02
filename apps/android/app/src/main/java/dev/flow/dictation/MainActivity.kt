@@ -839,8 +839,7 @@ class MainActivity : Activity() {
                     try {
                         val saved = withContext(Dispatchers.IO) { settings.gatewayCredentials() }
                         if (saved == null) { handleSignedOut("Session ended. Sign in again."); return@launch }
-                        withTimeout(12_000) { testGatewayConnection(saved) { step -> apiStatus.text = step } }
-                        apiStatus.text = "Gateway ready: AI service is available."
+                        apiStatus.text = withTimeout(12_000) { testGatewayConnection(saved) { step -> apiStatus.text = step } }
                     } catch (error: Exception) {
                         apiStatus.text = error.message ?: "Gateway test failed."
                     } finally { testProgress.visibility = View.GONE }

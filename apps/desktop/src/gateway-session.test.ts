@@ -115,6 +115,28 @@ describe('token refresh', () => {
     expect(store.value()?.refreshToken).toBe(RT2);
   });
 
+  it('discards a refresh response arriving after logout', async () => {
+    let reply!: (res: Response) => void;
+    const fetchFn: typeof fetch = async url => String(url).endsWith('/refresh')
+      ? new Promise(resolve => { reply = resolve; })
+      : json(200, { logged_out: true });
+    const store = memoryStore(session());
+    const manager = new GatewaySessionManager(store, fetchFn);
+    const refresh = manager.refresh();
+    await manager.logout();
+    reply(json(200, sessionBody('at-new', RT2)));
+    expect(await refresh).toBeNull();
+    expect(store.value()).toBeNull();
+  });
+
+  it('keeps existing clients bound to their installation after account switching', async () => {
+    const store = memoryStore(session());
+    const client = new GatewaySessionManager(store).clientConfig();
+    store.set(session({ installationId: 'other-installation', accessToken: 'other' }));
+    await expect(client.getAccessToken()).rejects.toThrow(SIGN_IN_REQUIRED_MSG);
+    await expect(client.onRefresh?.()).rejects.toThrow(SIGN_IN_REQUIRED_MSG);
+  });
+
   it('shares one refresh between concurrent callers', async () => {
     let refreshCalls = 0;
     const fetchFn = (async () => {

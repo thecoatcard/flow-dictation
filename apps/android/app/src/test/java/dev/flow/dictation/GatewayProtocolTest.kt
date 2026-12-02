@@ -10,6 +10,45 @@ import java.io.File
 
 class GatewayProtocolTest {
 
+    @Test fun editorReadsScopedStateAfterAcceptedRequest() = kotlinx.coroutines.runBlocking {
+        val id = java.util.UUID.randomUUID().toString()
+        okhttp3.mockwebserver.MockWebServer().use { server ->
+            server.enqueue(okhttp3.mockwebserver.MockResponse().setResponseCode(202)
+                .setBody("""{"request_id":"$id","state":"RESERVED"}"""))
+            server.enqueue(okhttp3.mockwebserver.MockResponse()
+                .setBody("""{"request_id":"$id","state":"SUCCEEDED"}"""))
+            server.start(java.net.InetAddress.getLoopbackAddress(), 0)
+            val credentials = GatewayCredentials(server.url("/").toString(), "test-token", "test-inst")
+            val error = runCatching { GeminiEditor(credentials).edit("Clean up", "test") }.exceptionOrNull()
+            assertTrue(error is CleanupFailure && error.permanent && error.outcomeUnknown)
+            assertTrue(error?.message.orEmpty().contains("SUCCEEDED"))
+            assertEquals(2, server.requestCount)
+            val generate = server.takeRequest()
+            assertEquals("POST", generate.method)
+            assertEquals("/v1/ai/generate", generate.path)
+            val lookup = server.takeRequest()
+            assertEquals("GET", lookup.method)
+            assertEquals("/v1/ai/requests/$id", lookup.path)
+            assertEquals("Bearer test-token", lookup.getHeader("Authorization"))
+        }
+    }
+
+    @Test fun stateOnlyResponsesCannotBeRetriedAsFreshGeneration() {
+        assertTrue(GatewayProtocol.requestWithoutText(202, """{"state":"RESERVED"}"""))
+        assertTrue(GatewayProtocol.requestWithoutText(200, """{"state":"SUCCEEDED"}"""))
+        assertTrue(GatewayProtocol.requestWithoutText(409, """{"code":"OUTCOME_UNKNOWN"}"""))
+        assertFalse(GatewayProtocol.requestWithoutText(200, """{"text":"ready"}"""))
+        assertFalse(GatewayProtocol.requestWithoutText(409, """{"code":"CONFLICT"}"""))
+    }
+
+    @Test fun discoveryRequiresBothEnabledOperationAndSupportedModel() {
+        val raw = """{"operations":[
+            {"operation":"dictation_cleanup","models":["text_fast"],"enabled":true},
+            {"operation":"dictation_live","models":["text_fast"],"enabled":true},
+            {"operation":"dictation_ask","models":["text_fast"],"enabled":false}]}"""
+        assertEquals(setOf("dictation_cleanup"), GatewayProtocol.availableOperations(raw))
+    }
+
     @Test fun buildsGenerateRequestBodiesForAllDictationOperations() {
         val cleanup = GatewayProtocol.buildGenerateBody(
             operation = GatewayProtocol.OPERATION_CLEANUP,
@@ -90,6 +129,13 @@ class GatewayProtocolTest {
         assertEquals(
             "https://api.aimagic.app/v1/ai/generate",
             GatewayProtocol.httpUrl("https://api.aimagic.app/", GatewayProtocol.GENERATE_PATH),
+        )
+        assertEquals(
+            "https://api.aimagic.app/v1/ai/live/sessions/01234567-89ab-cdef-0123-456789abcdef",
+            GatewayProtocol.liveSessionUrl(
+                "https://api.aimagic.app/",
+                "01234567-89ab-cdef-0123-456789abcdef",
+            ),
         )
     }
 

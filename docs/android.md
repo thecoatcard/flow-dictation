@@ -7,7 +7,7 @@ Speak anywhere on your phone. Flow adds a small floating mic next to your normal
 ## What you need
 
 - An Android 8.0 (API 26) or newer phone.
-- A Google Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey). You pay Google directly for what you use; see [Cost](../README.md#cost).
+- Access to your AiMagic account email for sign-in.
 - A way to install an APK: a USB cable and `adb` (recommended), or the phone's own file install.
 
 ## 1. Install
@@ -39,7 +39,7 @@ The home screen has the **Floating mic** button (Show or Stop). Tap the **☰** 
 
 | Page | What is on it |
 | --- | --- |
-| **Dictation** | Google API key (save, test, remove), speech language, start and stop sounds, vibration, reset bubble position, copy last dictation |
+| **Dictation** | AiMagic sign-in and gateway connection test, speech language, start and stop sounds, vibration, reset bubble position, copy last dictation |
 | **History** | Search, copy, fix and delete past dictations; keep-history switch; clear all |
 | **Words and tone** | Default tone, tone by app, dictionary, snippets |
 | **Writing style** | Auto cleanup, Hindi output, your style, draft my style |
@@ -72,7 +72,7 @@ The *Allow restricted settings* item only appears after you have tried to open t
 
 After the first install, Flow updates itself from the [latest release](https://github.com/thecoatcard/flow-dictation/releases/latest). While the floating mic is running it checks about once a day, and when you open the app. On Wi-Fi it downloads the new APK in the background and checks its SHA-256 against the checksum published beside it; a file that does not match is deleted and never installed. When an update is ready the Flow notification says **Update x.y.z is ready. Tap to install.** You can also open **Updates** in the app and tap **Check for updates**.
 
-Android always asks you to confirm an install of an app that is not from the Play Store, so the last step is one tap on the system's **Update** button. The first time, Android also asks you to allow Flow to install apps: choose **Allow from this source**. Your settings and API key are kept.
+Android always asks you to confirm an install of an app that is not from the Play Store, so the last step is one tap on the system's **Update** button. The first time, Android also asks you to allow Flow to install apps: choose **Allow from this source**. Your settings and session are kept.
 
 **Google Play Protect can block the final step.** Flow asks for Accessibility access, so Play Protect may scan the update and show **Harmful app blocked**, the same as for the first sideload. Flow cannot and should not bypass that. When it happens, install the new APK from your computer, which skips the scan:
 
@@ -82,12 +82,12 @@ adb install -r .\Flow-Android-0.1.24.apk
 
 The Play Store route (an internal test track, which needs a Play Console account) is the way to make updates fully automatic for everyone.
 
-An update can only replace the app if it is signed with the same key. Releases built on the same computer share a key. If Android says the update was signed with a different key, uninstall Flow and install the new APK once with `adb install`; you will have to enter your key and settings again, so export a backup first.
+An update can only replace the app if it is signed with the same key. Releases built on the same computer share a key. If Android says the update was signed with a different key, uninstall Flow and install the new APK once with `adb install`; you will have to sign in and restore your settings, so export a backup first.
 
-## 3. Add your API key
+## 3. Sign in to AiMagic
 
-1. Open **Dictation**, and in **Google API** paste your key and tap **Save API key**. It is encrypted with the Android Keystore and never shown again.
-2. Tap **Test API connection**. This checks the cleanup model and the live transcription connection without recording. You should see *API ready*.
+1. Enter your AiMagic account email and sign in using the code sent to your inbox.
+2. Open **Dictation** and tap **Test gateway connection**.
 
 ## 4. Dictate
 
@@ -147,7 +147,7 @@ The floating mic works everywhere. **In a text field** it dictates as usual, and
 
 ### Ask Flow
 
-Start a dictation with **"Ask Flow"** (or **"Hey Flow"**) and then your question: "Ask Flow, what is the capital of Australia" or "Hey Flow, explain a REST API in two lines". Nothing is typed into your app. A small card grows out of the floating mic, as big as the answer needs, with a copy icon and a speaker icon. It fades away by itself after 8 seconds unless you are touching it or it is reading aloud. Drag it anywhere on the screen to move it out of the way; it stays where you drop it until it closes. The answer is short by design, and Flow says so when it is not sure. It can search the web for current facts (who holds an office, news, prices, scores, weather), so questions like "who is the PM of India" are answered from today's information. If web search is not available for your key it answers from memory and says it may be out of date. It cannot see your screen or files. The same wording typed anywhere else, such as "I will ask flow tomorrow", is just dictation, because only an utterance that starts with the phrase counts.
+Start a dictation with **"Ask Flow"** (or **"Hey Flow"**) and then your question: "Ask Flow, what is the capital of Australia" or "Hey Flow, explain a REST API in two lines". Nothing is typed into your app. A small card grows out of the floating mic, as big as the answer needs, with a copy icon and a speaker icon. It fades away by itself after 8 seconds unless you are touching it or it is reading aloud. Drag it anywhere on the screen to move it out of the way; it stays where you drop it until it closes. The answer is short by design, and Flow says so when it is not sure. It can search the web for current facts (who holds an office, news, prices, scores, weather), so questions like "who is the PM of India" are answered from today's information. If web search is not available for your account it answers from memory and says it may be out of date. It cannot see your screen or files. The same wording typed anywhere else, such as "I will ask flow tomorrow", is just dictation, because only an utterance that starts with the phrase counts.
 
 ### Remember, remind, and recall
 
@@ -192,22 +192,22 @@ These match the Windows app. Cleanup, Hindi and style are on **Writing style**; 
 
 ### Usage
 
-**Usage** shows this month's dictations, minutes of speech and an estimate of the transcription cost. Google's live transcription price is not clearly published, so enter the real figure from [ai.google.dev/pricing](https://ai.google.dev/pricing). Cleanup cost is not counted.
+**Usage** shows the requests and tokens recorded by the gateway for your account.
 
 ### Backup
 
-**Export** saves your dictionary, tones, cleanup level, snippets and style to a JSON file. **Import** replaces them from such a file. The format is the same as the Windows app's Backup page, so you can move settings between phone and PC in either direction. Your API key never leaves the device.
+**Export** saves your dictionary, tones, cleanup level, snippets and style to a JSON file. **Import** replaces them from such a file. The format is the same as the Windows app's Backup page, so you can move settings between phone and PC in either direction. The backup excludes gateway session credentials.
 
 ## Privacy
 
-- Your key stays on the phone, encrypted with the Android Keystore; app backups are disabled.
-- Audio goes straight from the phone to Google's Gemini API as 16 kHz mono PCM, only while you dictate. Cleanup sends the transcript text to Google.
+- Your session is stored on the phone, encrypted with the Android Keystore; app backups are disabled.
+- Audio goes through the AiMagic gateway to Gemini as 16 kHz mono PCM, only while you dictate. Cleanup sends the transcript text to Google.
 - Audio and transcripts are not logged or stored. Accessibility is used only to find the field you selected, read its current text and cursor, and insert your dictation. The app's package name is remembered for per-app tone.
 - A cleanup failure never loses your words; the raw transcript is used instead. Cleanup uses the same prompt, safety checks and one-retry rule as the Windows app, and a test compares the prompt to the desktop's output.
 
 ## Troubleshooting
 
-**"Live setup response timed out."** Fixed in 0.1.3. Gemini Live answers in binary WebSocket frames, which older builds ignored. Update to the latest APK. If it still happens, confirm the phone has internet, run **Test API connection**, and check that your key has access to `gemini-3.5-transcribe-live`.
+**"Live setup response timed out."** Check the phone’s connection and use **Test gateway connection** in Dictation settings.
 
 **Text is pasted instead of typed, or only copied.** Some apps do not report their cursor position. Flow then pastes into the focused field. If the app refuses even that, the text is copied to the clipboard for you to paste. Either way your last dictation is on the clipboard, and **Copy last dictation** (in the Get ready card) copies it again. *Delete that* does not work after a paste.
 

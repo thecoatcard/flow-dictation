@@ -2,7 +2,7 @@ import * as path from 'node:path';
 
 /**
  * Foreground process name on Windows via Win32 (user32/kernel32) through koffi, which ships
- * prebuilt binaries. active-win's Windows addon has to be compiled locally, which we can't rely on.
+ * prebuilt binaries. This avoids building a separate Windows addon.
  */
 let lookup: (() => string | undefined) | null = null;
 

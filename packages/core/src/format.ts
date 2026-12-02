@@ -59,11 +59,17 @@ export function markdownToHtml(md: string): string {
     const numbered = NUMBERED.exec(line);
     if (bullet && !/^\s*\*\*/.test(line)) {
       flushParagraph();
-      if (list?.tag !== 'ul') (flushList(), (list = { tag: 'ul', items: [] }));
+      if (list?.tag !== 'ul') {
+        flushList();
+        list = { tag: 'ul', items: [] };
+      }
       list!.items.push(inline(bullet[1]!.trim()));
     } else if (numbered) {
       flushParagraph();
-      if (list?.tag !== 'ol') (flushList(), (list = { tag: 'ol', items: [] }));
+      if (list?.tag !== 'ol') {
+        flushList();
+        list = { tag: 'ol', items: [] };
+      }
       list!.items.push(inline(numbered[2]!.trim()));
     } else if (!line.trim()) {
       flushList();

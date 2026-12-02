@@ -117,10 +117,11 @@ export class GatewaySessionManager {
           { refreshToken: s.refreshToken, installationId: s.installationId },
           this.fetchFn,
         );
+        if (this.current()?.refreshToken !== s.refreshToken) return null;
         this.store.set(toStored(s.baseUrl, r, s.email, this.now()));
         return r.accessToken;
       } catch (err) {
-        if (err instanceof GatewayError && (err.status === 401 || err.status === 403)) {
+        if (this.current()?.refreshToken === s.refreshToken && err instanceof GatewayError && (err.status === 401 || err.status === 403)) {
           this.store.clear();
         }
         return null;
@@ -143,24 +144,39 @@ export class GatewaySessionManager {
 
   clientConfig(): GatewayClientConfig {
     const s = this.require();
+    const checkSession = () => {
+      const current = this.require();
+      if (current.baseUrl !== s.baseUrl || current.installationId !== s.installationId)
+        throw new Error(SIGN_IN_REQUIRED_MSG);
+    };
     return {
       baseUrl: s.baseUrl,
       installationId: s.installationId,
-      getAccessToken: () => this.accessToken(),
-      onRefresh: () => this.refresh(),
+      getAccessToken: async () => {
+        checkSession();
+        const token = await this.accessToken();
+        checkSession();
+        return token;
+      },
+      onRefresh: async () => {
+        checkSession();
+        const token = await this.refresh();
+        checkSession();
+        return token;
+      },
       fetch: this.fetchFn,
     };
   }
 
   /** Runs a call with the access token, refreshing once on 401. */
   async call<T>(fn: (baseUrl: string, accessToken: string) => Promise<T>): Promise<T> {
-    const baseUrl = this.require().baseUrl;
+    const config = this.clientConfig();
     try {
-      return await fn(baseUrl, await this.accessToken());
+      return await fn(config.baseUrl, await config.getAccessToken());
     } catch (err) {
       if (err instanceof GatewayError && err.status === 401) {
-        const fresh = await this.refresh();
-        if (fresh) return await fn(baseUrl, fresh);
+        const fresh = await config.onRefresh?.();
+        if (fresh) return await fn(config.baseUrl, fresh);
       }
       throw err;
     }
@@ -169,6 +185,7 @@ export class GatewaySessionManager {
   /** Revokes the session on the server (best effort) and always clears local state. */
   async logout(): Promise<void> {
     const s = this.current();
+    this.store.clear();
     try {
       if (s?.refreshToken) {
         await logoutGatewaySession(
@@ -179,8 +196,6 @@ export class GatewaySessionManager {
       }
     } catch {
       // Offline or already revoked: still sign out locally.
-    } finally {
-      this.store.clear();
     }
   }
 }

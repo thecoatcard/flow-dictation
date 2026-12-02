@@ -132,7 +132,8 @@ export function clearReminder(m: MemoryData, id: string, now: Date): MemoryData 
     reminders: m.reminders.flatMap((r) => {
       if (r.id !== id) return [r];
       if (r.repeat === 'none') return [];
-      const { snoozedUntil: _gone, ...rest } = r;
+      const rest = { ...r };
+      delete rest.snoozedUntil;
       return [{ ...rest, due: advance(new Date(r.due), r.repeat, now).toISOString() }];
     }),
   };

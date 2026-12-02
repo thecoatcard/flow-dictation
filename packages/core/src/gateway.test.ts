@@ -207,6 +207,26 @@ describe('createGatewayCleanupClient', () => {
     },
   );
 
+  it('does not generate again after a lost HTTP response', async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockRejectedValue(new TypeError('connection closed'));
+    const client = createGatewayCleanupClient({baseUrl: GATEWAY_BASE, getAccessToken: () => TOKEN, fetch: fetchMock});
+    await expect(client.generate('sys', 'hello')).rejects.toMatchObject({outcomeUnknown: true});
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([200, 202, 409])('consults request state without replay after HTTP %i', async status => {
+    const fetchMock = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(jsonResponse(status === 409
+        ? {request_id: 'req-1', code: 'OUTCOME_UNKNOWN'}
+        : {request_id: 'req-1', state: 'DISPATCHING'}, status))
+      .mockResolvedValueOnce(jsonResponse({request_id: 'req-1', state: 'SUCCEEDED'}));
+    const client = createGatewayCleanupClient({baseUrl: GATEWAY_BASE, getAccessToken: () => TOKEN, fetch: fetchMock});
+    await expect(client.generate('sys', 'hello')).rejects.toMatchObject({message: 'No result text available (SUCCEEDED).', outcomeUnknown: true});
+    expect(fetchMock.mock.calls.map(([url, init]) => [String(url), init?.method])).toEqual([
+      [`${GATEWAY_BASE}/v1/ai/generate`, 'POST'], [`${GATEWAY_BASE}/v1/ai/requests/req-1`, 'GET'],
+    ]);
+  });
+
   it('does not silently replay cleanup, command, or ask after 409 OUTCOME_UNKNOWN', async () => {
     const makeUnknownClient = (op: 'dictation_cleanup' | 'dictation_command' | 'dictation_ask') => {
       const fetchMock = vi.fn(async () =>
@@ -257,6 +277,10 @@ describe('checkGatewayStatus', () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       assertNoGoogleEgress(url);
+      if (url.endsWith('/v1/ai/models')) return jsonResponse({operations: [
+        {operation: 'dictation_cleanup', models: ['text_fast'], enabled: true},
+        {operation: 'dictation_live', models: ['live_stt'], enabled: true},
+      ]});
       expect(url).toBe(`${GATEWAY_BASE}/v1/ai/status`);
       expect(init?.method).toBe('GET');
       expect((init?.headers as Record<string, string>).Authorization).toBe(`Bearer ${TOKEN}`);
@@ -307,6 +331,11 @@ describe('createGatewayLiveConnect', () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       assertNoGoogleEgress(url);
+      if (init?.method === 'DELETE') {
+        expect(url).toBe(`${GATEWAY_BASE}/v1/ai/live/sessions/sess-123`);
+        expect((init.headers as Record<string, string>).Authorization).toBe(`Bearer ${TOKEN}`);
+        return jsonResponse({ session_id: 'sess-123', state: 'CANCELLED' });
+      }
       expect(url).toBe(`${GATEWAY_BASE}/v1/ai/live/sessions`);
       expect(init?.method).toBe('POST');
       const headers = init?.headers as Record<string, string>;
@@ -400,6 +429,7 @@ describe('createGatewayLiveConnect', () => {
     // Frame 3: clean close
     expect(JSON.parse(String(ws.sent[3]))).toEqual({ type: 'close' });
     expect(ws.closeCalls).toEqual([{ code: 1000, reason: undefined }]);
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
   });
 
   it('sends reauth when server emits auth_expiring', async () => {

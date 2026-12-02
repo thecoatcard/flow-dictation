@@ -25,7 +25,7 @@ describe('classifyError', () => {
   it('branches on gateway status and timeouts', () => {
     const st = (status: number) => Object.assign(new Error('x'), { status });
     expect(friendlyMessage(st(401))).toMatch(/sign in again/i);
-    expect(friendlyMessage(st(403))).toMatch(/sign in again/i);
+    expect(friendlyMessage(st(403))).toMatch(/does not have access/i);
     expect(friendlyMessage(st(429))).toBe('Rate limit, retry shortly.');
     expect(friendlyMessage(st(503))).toMatch(/waking up or unavailable/);
     expect(classifyError(Object.assign(new Error('t'), { name: 'TimeoutError' }))).toBe('unavailable');

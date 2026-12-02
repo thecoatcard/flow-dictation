@@ -210,6 +210,14 @@ object GatewayProtocol {
         }
     }
 
+    fun liveSessionUrl(baseUrl: String, sessionId: String): String {
+        val cleanId = sessionId.trim()
+        require(cleanId.matches(Regex("^[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$"))) {
+            "A valid live session ID is required."
+        }
+        return httpUrl(baseUrl, "$LIVE_SESSIONS_PATH/$cleanId")
+    }
+
     private fun encodeQuery(value: String): String = URLEncoder.encode(value, "UTF-8")
 
     fun wsConnectUrl(baseUrl: String, connectPath: String = LIVE_CONNECT_PATH): String {
@@ -477,6 +485,23 @@ object GatewayProtocol {
             modelUsed = obj.string("model_used").orEmpty(),
             text = text,
         )
+    }
+
+    fun availableOperations(raw: String): Set<String> {
+        val ops = SimpleJson.parseObject(raw)?.list("operations")
+            ?: throw IOException("Gateway capabilities missing.")
+        return ops.mapNotNull { entry ->
+            val item = entry as? Map<*, *> ?: return@mapNotNull null
+            val operation = item["operation"] as? String ?: return@mapNotNull null
+            val model = if (operation == OPERATION_LIVE) MODEL_LIVE_STT else MODEL_TEXT_FAST
+            operation.takeIf { item["enabled"] == true && model in (item["models"] as? List<*> ?: emptyList<Any>()) }
+        }.toSet()
+    }
+
+    fun requestWithoutText(httpStatus: Int, raw: String): Boolean {
+        val body = SimpleJson.parseObject(raw) ?: return false
+        return (httpStatus in 200..299 && body.string("text") == null && body.string("state") != null) ||
+            (httpStatus == 409 && body.string("code") == "OUTCOME_UNKNOWN")
     }
 
     fun parseStatusResponse(raw: String): GatewayStatusResponse {

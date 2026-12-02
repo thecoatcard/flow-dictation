@@ -1,4 +1,4 @@
-// Bundles the main process (with @flow/core and @google/genai inlined) into dist/main.js, so the
+// Bundles the main process (with @flow/core inlined) into dist/main.js, so the
 // packaged app does not need workspace symlinks. Native/ESM-only modules stay external.
 import { build } from 'esbuild';
 import { writeFileSync } from 'node:fs';
@@ -11,7 +11,7 @@ const result = await build({
   format: 'cjs',
   target: 'node20',
   sourcemap: true,
-  external: ['electron', 'electron-updater', 'uiohook-napi', 'koffi', 'active-win'],
+  external: ['electron', 'electron-updater', 'uiohook-napi', 'koffi', 'get-windows'],
   logLevel: 'warning',
   // Written with node's fs: esbuild's own file writes fail with "Access is denied" on some Windows setups.
   write: false,

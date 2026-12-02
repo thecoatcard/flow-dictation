@@ -6,7 +6,7 @@ Tick things off in [manual-test.md](manual-test.md) as you go. Versions this gui
 
 ## 0. Before you start
 
-1. Install the latest release and open **Settings**. Under **Dictation** save your Google API key and press **Test key**.
+1. Install the latest release and open **Settings**. Under **Dictation** sign in using your AiMagic email code and press **Test connection**.
 2. Open **Notepad** (or any plain text box). Most tests below type into it.
 3. Set **Writing style → Auto cleanup** to **Light** unless a test says otherwise, and **Hindi** to **Hinglish**.
 4. Hotkey: the default is **Right Ctrl**. Hold it, speak, let go.
@@ -16,13 +16,13 @@ How to read a result: speak, release, and the text should appear at your cursor 
 
 ### First-run guide (Windows, after 0.0.9)
 
-On a fresh install, Settings → Dictation starts with a **Get started** card of five steps that tick themselves off: add the key, test the key, check the microphone, dictate once, and read the tips.
+On a fresh install, Settings → Dictation starts with a **Get started** card of five steps that tick themselves off: sign in, test the gateway connection, check the microphone, dictate once, and read the tips.
 
 | # | Do | Expect |
 | --- | --- | --- |
-| 0.1 | Open Settings on a new install (or press **Show again** at the bottom of Dictation) | The card shows "0 of 5 done" with a button for each step |
-| 0.2 | Paste a key and **Save key** | Step 1 ticks |
-| 0.3 | Press **Test key** from the card | Step 2 ticks once Google accepts the key |
+| 0.1 | Open Settings on a new install (or press **Show again** at the bottom of Dictation) | The card shows current progress with a button for each step |
+| 0.2 | Sign in with your email code | Step 1 ticks |
+| 0.3 | Press **Test connection** from the card | Step 2 ticks once the gateway test succeeds |
 | 0.4 | **Start the check**, say something for five seconds | Step 3 ticks when your words appear |
 | 0.5 | Dictate "Hello Flow" in any text box | Step 4 ticks |
 | 0.6 | **Show tips**, then **Got it** | Four short tips appear, then step 5 ticks |
@@ -244,7 +244,7 @@ Install the APK with `adb install -r Flow-Android-<version>.apk`, then open **Fl
 | 10.46 | Open a chat, tap its text box, tap the mic and say "see you at five" | The words are typed into the box, as before |
 | 10.47 | In that same box say "Ask Flow, what is the capital of Australia" | Nothing is typed; the card answers |
 
-| 10.48 | Ask "who is the PM of India" and "what is the weather in Delhi today" | A direct, current answer. It never says it has no internet or real-time data (if search is off for your key it answers from memory and says it may be out of date) |
+| 10.48 | Ask "who is the PM of India" and "what is the weather in Delhi today" | A direct, current answer. It never says it has no internet or real-time data (if search is off for your account it answers from memory and says it may be out of date) |
 
 | 10.49 | Ask "Two Sum in Python" | A card with the approach line, a python code block with its own **Copy** button, and the complexity line. Long code scrolls sideways; touching the code scrolls it instead of moving the card |
 | 10.50 | Drag the floating mic near the top of the screen, ask a coding question | The card opens below it and is fully on screen |
@@ -257,7 +257,7 @@ Tap the mic once to start and again to finish (hands-free), or hold it and relea
 | # | Do | Expect |
 | --- | --- | --- |
 | 11.1 | Turn off Wi-Fi, dictate | A clear error; nothing is inserted |
-| 11.2 | Save a wrong API key, dictate | An "invalid key" style error |
+| 11.2 | With an expired session, try dictation | A sign-in prompt |
 | 11.3 | Unplug the microphone mid-recording | An error, then it recovers on the next try |
 | 11.4 | Press the hotkey twice very quickly | No double insert, not stuck |
 | 11.5 | Focus a password field and dictate (Android) | Refused; fields marked password are excluded |

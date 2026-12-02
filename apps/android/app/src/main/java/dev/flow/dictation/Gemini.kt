@@ -35,8 +35,9 @@ private val http = OkHttpClient.Builder().build()
 private val liveHttp = http.newBuilder().pingInterval(20, TimeUnit.SECONDS).build()
 private val JSON_MEDIA_TYPE = "application/json".toMediaType()
 private val refreshMutex = Mutex()
+private val UUID_PATTERN = Regex("[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
 
-private data class HttpResult(val code: Int, val body: String)
+internal data class HttpResult(val code: Int, val body: String)
 
 private suspend fun executeHttp(request: Request, timeoutMs: Long): HttpResult {
     val client = http.newBuilder().callTimeout(timeoutMs, TimeUnit.MILLISECONDS).build()
@@ -252,7 +253,7 @@ object GatewayAuthClient {
         return GatewayProtocol.parseUsageEventsResponse(result.body)
     }
 
-    private suspend fun executeAuthorizedGet(
+    internal suspend fun executeAuthorizedGet(
         credentials: GatewayCredentials,
         url: String,
         timeoutMs: Long,
@@ -295,6 +296,7 @@ class GeminiLiveTranscriber(
     @Volatile private var socketOpened = false
     @Volatile private var lastActivity = 0L
     @Volatile private var maxAudioFrameBytes = LiveLimits.DEFAULT_MAX_AUDIO_FRAME_BYTES
+    @Volatile private var activeSessionId: String? = null
 
     /**
      * Creates a gateway Live session (`POST /v1/ai/live/sessions`) and connects over WebSocket
@@ -310,8 +312,18 @@ class GeminiLiveTranscriber(
         val setupStart = SystemClock.elapsedRealtime()
 
         val ticket = createLiveSession()
+        activeSessionId = ticket.sessionId
         maxAudioFrameBytes = ticket.limits.maxAudioFrameBytes
 
+        try {
+            connectSocket(ticket, setupStart)
+        } catch (error: Exception) {
+            close()
+            throw error
+        }
+    }
+
+    private suspend fun connectSocket(ticket: LiveSessionTicket, setupStart: Long) {
         val current = activeCredentials
         val wsUrl = GatewayProtocol.wsConnectUrl(current.baseUrl, ticket.connectPath)
         val protocolHeader = GatewayProtocol.webSocketProtocolHeader(ticket.ticket, ticket.subprotocol)
@@ -382,7 +394,6 @@ class GeminiLiveTranscriber(
             withTimeout(7_000) { readyNow.await() }
             Log.i("FlowTiming", "live_setup_ms=${SystemClock.elapsedRealtime() - setupStart}")
         } catch (error: Exception) {
-            close()
             if (error is kotlinx.coroutines.TimeoutCancellationException) {
                 throw IOException(
                     if (socketOpened) "Live ready response timed out."
@@ -564,12 +575,30 @@ class GeminiLiveTranscriber(
     }
 
     fun close() {
+        val sessionId = activeSessionId
+        activeSessionId = null
         val active = socket
         socket = null
         if (active != null) {
             runCatching { active.send(GatewayProtocol.buildCloseFrame()) }
             active.close(1000, null)
         }
+        if (sessionId != null) {
+            CoroutineScope(Dispatchers.IO).launch { deleteLiveSession(sessionId) }
+        }
+    }
+
+    private suspend fun deleteLiveSession(sessionId: String) {
+        val current = activeCredentials
+        runCatching {
+            val request = Request.Builder()
+                .url(GatewayProtocol.liveSessionUrl(current.baseUrl, sessionId))
+                .header("Authorization", GatewayProtocol.bearerHeader(current.accessToken))
+                .delete()
+                .build()
+            executeHttp(request, timeoutMs = 7_000)
+        }
+
     }
 }
 
@@ -580,6 +609,7 @@ class CleanupFailure(
     /** HTTP status of the reply, or 0 when there was none. */
     val status: Int = 0,
     val timedOut: Boolean = false,
+    val outcomeUnknown: Boolean = false,
     cause: Throwable? = null,
 ) : IOException(message, cause)
 
@@ -623,6 +653,7 @@ class GeminiEditor(private val credentials: GatewayCredentials) {
         else "Gateway request failed.",
         permanent = false,
         timedOut = error is java.io.InterruptedIOException,
+        outcomeUnknown = true,
         cause = error,
     )
 
@@ -673,11 +704,30 @@ class GeminiEditor(private val credentials: GatewayCredentials) {
                 }
             }
         }
+        if (GatewayProtocol.requestWithoutText(result.code, result.body)) {
+            val body = SimpleJson.parseObject(result.body)
+            val requestId = body?.get("request_id") as? String
+            var state = body?.get("state") as? String
+            if (requestId != null && UUID_PATTERN.matches(requestId)) {
+                val statusUrl = GatewayProtocol.httpUrl(active.baseUrl, "/v1/ai/requests/$requestId")
+                try {
+                    val lookup = GatewayAuthClient.executeAuthorizedGet(active, statusUrl, timeoutMs = 1500)
+                    if (lookup.code == 200) {
+                        val scoped = SimpleJson.parseObject(lookup.body)
+                        if (scoped?.get("request_id") == requestId) state = scoped["state"] as? String ?: state
+                    }
+                } catch (_: IOException) {
+                    // Preserve the original outcome when the status service cannot be reached.
+                }
+            }
+            throw CleanupFailure("No result text available" + (state?.let { " ($it)." } ?: "."),
+                permanent = true, status = result.code, outcomeUnknown = true)
+        }
         if (result.code !in 200..299) {
             val detail = when (result.code) {
                 400 -> "Gateway request rejected (HTTP 400)."
                 401 -> "Session expired. Sign in again."
-                403 -> "Access denied. Sign in again."
+                403 -> "Your account does not have access to this feature."
                 409 -> "Idempotency conflict (HTTP 409)."
                 429 -> "Rate limit, retry shortly."
                 503 -> "AiMagic service waking up or unavailable."
@@ -688,7 +738,7 @@ class GeminiEditor(private val credentials: GatewayCredentials) {
         return try {
             GatewayProtocol.parseGenerateResponse(result.body).text
         } catch (_: Exception) {
-            throw IOException("Gateway response was invalid.")
+            throw CleanupFailure("Gateway response was invalid.", permanent = true, outcomeUnknown = true)
         }
     }
 }
@@ -717,15 +767,10 @@ suspend fun draftStyle(credentials: GatewayCredentials, samples: String): String
 }
 
 /** Checks gateway availability via `GET /v1/ai/status` using Bearer authentication (refreshes once on 401). */
-suspend fun testGatewayConnection(credentials: GatewayCredentials, onStep: (String) -> Unit) {
+suspend fun testGatewayConnection(credentials: GatewayCredentials, onStep: (String) -> Unit): String {
     onStep("Checking gateway status...")
     val url = GatewayProtocol.httpUrl(credentials.baseUrl, GatewayProtocol.STATUS_PATH)
-    fun get(token: String) = Request.Builder().url(url)
-        .header("Authorization", GatewayProtocol.bearerHeader(token)).get().build()
-    var result = executeHttp(get(credentials.accessToken), 8_000)
-    if (result.code == 401) {
-        GatewayAuthClient.refreshCredentials(credentials)?.let { result = executeHttp(get(it.accessToken), 8_000) }
-    }
+    val result = GatewayAuthClient.executeAuthorizedGet(credentials, url, timeoutMs = 8_000)
     if (result.code !in 200..299) {
         throw IOException(
             when (result.code) {
@@ -745,4 +790,14 @@ suspend fun testGatewayConnection(credentials: GatewayCredentials, onStep: (Stri
         val reason = status.message?.takeIf(String::isNotBlank)
         throw IOException(reason ?: "Gateway is currently ${status.status}.")
     }
+    val discovery = GatewayAuthClient.executeAuthorizedGet(credentials,
+        GatewayProtocol.httpUrl(credentials.baseUrl, "/v1/ai/models"), timeoutMs = 8_000)
+    if (discovery.code != 200) throw IOException("Capability check failed (HTTP ${discovery.code}).")
+    val enabled = GatewayProtocol.availableOperations(discovery.body)
+    val features = listOf("Cleanup" to GatewayProtocol.OPERATION_CLEANUP, "Ask" to GatewayProtocol.OPERATION_ASK,
+        "Command" to GatewayProtocol.OPERATION_COMMAND, "Live" to GatewayProtocol.OPERATION_LIVE)
+        .filter { it.second in enabled }.map { it.first }
+    if (features.isEmpty()) throw IOException("No dictation features are available.")
+    return "Available: " + features.joinToString(", ") + "."
+
 }

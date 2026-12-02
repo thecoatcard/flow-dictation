@@ -177,10 +177,10 @@ object AskMode {
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
-                val authOrDenied = (error as? CleanupFailure)?.let {
-                    it.status == 401 || it.status == 403
+                val stopRetry = (error as? CleanupFailure)?.let {
+                    it.status == 401 || it.status == 403 || it.status == 409 || it.outcomeUnknown
                 } == true
-                if (attempt++ == 1 || authOrDenied) return null
+                if (attempt++ == 1 || stopRetry) return null
             }
         }
     }

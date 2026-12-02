@@ -1,6 +1,6 @@
 # Security policy
 
-Flow handles a Google Gemini API key, microphone audio and, on Android, Accessibility access, so security reports are taken seriously.
+Flow handles an AiMagic gateway session, microphone audio and, on Android, Accessibility access, so security reports are taken seriously.
 
 ## Supported versions
 
@@ -24,6 +24,6 @@ Out of scope: Google's own services and APIs, Android or Windows platform bugs, 
 
 ## What Flow does with your data
 
-- Your API key is encrypted on the device (Windows credential encryption; Android Keystore) and is never written to the settings file or logs.
-- Audio goes directly from your device to Google's Gemini API, only while you dictate. Flow has no server of its own.
-- Audio and transcripts are not logged or stored by Flow.
+- Flow encrypts gateway session credentials using Electron safeStorage on desktop and the Android Keystore on Android.
+- During dictation Flow streams microphone audio to the AiMagic gateway for processing by Gemini.
+- Optional local history contains final dictation text. You can disable or clear it in Settings.

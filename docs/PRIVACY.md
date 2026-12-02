@@ -1,10 +1,10 @@
 # Privacy and data handling
 
-Flow has no project-operated server or user account. The apps contact Google Gemini to perform AI features and GitHub to check for and download updates. Use of those services is subject to their terms and privacy policies.
+Flow signs you in to AiMagic by email. The apps contact the AiMagic gateway for AI features and GitHub for updates. The gateway uses Google Gemini to transcribe audio and process text.
 
 ## Content sent to Google
 
-When you dictate, microphone audio is streamed directly from the device to Google's Gemini API for transcription. Flow does not save audio. The recognized words are sent to Gemini for cleanup when cleanup is enabled.
+When you dictate, microphone audio is streamed through the AiMagic gateway to Gemini for transcription. Flow does not save audio. The recognized words are sent to Gemini for cleanup when cleanup is enabled.
 
 Other requested features may send additional content:
 
@@ -13,11 +13,11 @@ Other requested features may send additional content:
 - “Learn style” sends the writing samples you select for that one request.
 - Android Ask can send saved notes and reminders with a question when **Let Ask read my notes and reminders** is enabled.
 
-Your API key is sent to Google with API requests. Google account settings and the applicable Google API terms determine billing and provider-side data handling.
+The gateway authenticates the app session, enforces account limits and tracks request usage. It manages provider credentials.
 
 ## Content stored on the device
 
-The API key is encrypted using Windows-backed Electron `safeStorage` on Windows and Android Keystore on Android. The app stores settings, usage data, personal dictionaries, snippets, writing preferences, and other app state locally.
+The gateway session is encrypted using Windows-backed Electron `safeStorage` on Windows and Android Keystore on Android. The app stores settings, usage data, personal dictionaries, snippets, writing preferences, and other app state locally.
 
 Dictation history stores the final text of up to 300 dictations on the device. It can be disabled and cleared in the app's History settings. History is stored locally and is not encrypted by Flow. Android notes and reminders are stored on the device. Android settings let you control whether Ask includes them in a request.
 

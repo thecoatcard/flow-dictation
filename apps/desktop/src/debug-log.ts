@@ -2,7 +2,7 @@ import { app } from 'electron';
 import { appendFile } from 'node:fs/promises';
 import * as path from 'node:path';
 
-/** Error text can echo the request URL, which carries the API key. */
+/** Keep secrets out of diagnostics, including URLs from older app versions. */
 const redact = (s: string) =>
   s.replace(/AIza[\w-]{20,}/g, '[key]').replace(/key=[^&\s]+/gi, 'key=[key]');
 

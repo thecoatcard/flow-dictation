@@ -1,6 +1,6 @@
 # Flow
 
-A personal push-to-talk dictation app. Hold a key, speak, release: cleaned-up text appears at the cursor in whatever app has focus. It talks straight to Google's Gemini API with your own key. There is no server of ours and no account.
+A personal push-to-talk dictation app. Hold a key, speak, release: cleaned-up text appears at the cursor in whatever app has focus. Sign in with your AiMagic account to use transcription and cleanup through the gateway.
 
 **Android:** there is an early phone build too. Keep your normal keyboard; tap or hold Flow's floating mic in any text field to dictate. See the [Android guide](docs/android.md) for install, permissions, settings and troubleshooting.
 
@@ -8,11 +8,11 @@ Status: built and unit-tested; dictation confirmed working against the live API 
 
 ## How it works
 
-mic (16 kHz PCM) -> Gemini Live transcription -> `gemini-3.5-flash-lite` cleanup -> paste at cursor, then your clipboard is restored.
+mic (16 kHz PCM) -> AiMagic gateway live transcription -> optional gateway cleanup -> paste at cursor, then your clipboard is restored.
 
 - Auto cleanup offers **None** (raw transcript), **Auto** (chooses the smallest needed edit for each dictation), **Light** (fillers, false starts, grammar) and **Medium** (also rephrases tangled speech for clarity). Light remains the default for existing and new settings. Auto makes its choice in the same cleanup request, without an extra API call. The cleanup step treats what you said as text to edit, never as instructions.
 - **Hindi** is typed as Hinglish (Hindi in English letters, like "main kal office jaunga") by default. English stays English and other languages are written as spoken. Settings can switch Hindi to Devanagari.
-- **First-run guide:** a Get started checklist at the top of Settings > Dictation ticks off as you add and test your key, check the microphone and dictate once.
+- **First-run guide:** a Get started checklist at the top of Settings > Dictation ticks off as you sign in and test your connection, check the microphone and dictate once.
 - **Knows where you are typing:** the focused window's title (an email subject, a chat name) is passed to the cleanup model, only to help it spell names. Settings can turn this off; the title is sent to Google with your words and used for nothing else.
 - **Learns from your fixes:** correct a dictation in Settings > History and Flow offers the new names and technical terms from your fix for the dictionary.
 - **Command Mode:** select text in any app, hold a second shortcut (default Ctrl+Alt+E) and say what to do ("make this shorter", "translate to Hindi", "fix the grammar"); the selection is rewritten in place. If anything fails your text is left as it was.
@@ -23,7 +23,7 @@ mic (16 kHz PCM) -> Gemini Live transcription -> `gemini-3.5-flash-lite` cleanup
 
 1. Download the [Windows installer](https://github.com/thecoatcard/flow-dictation/releases/download/v0.1.30/Flow.Setup.0.0.26.exe) from [Releases](https://github.com/thecoatcard/flow-dictation/releases/latest). You do not need Git or Node.js to use the installer.
 2. Run `Flow.Setup.0.0.26.exe` and follow the setup wizard. It installs per user and can create desktop and Start menu shortcuts. The installer is unsigned, so Windows may show a SmartScreen warning.
-3. Get a [Google AI API key](https://aistudio.google.com/apikey). On first launch, paste it into Flow Settings, press **Test**, then use **Record 5 seconds** to check your microphone.
+3. On first launch, enter your email and the verification code. In Settings, test the connection and use **Record 5 seconds** to check your microphone.
 4. Hold **Right Ctrl** (default), speak, and release to insert text.
 
 Change the hotkey (a single key from the list, or press Record shortcut for a combination such as Ctrl+Alt+D), mode (hold or press-to-toggle), microphone, autostart, start/stop sound cues, and whether Flow mutes your PC's sound while you dictate (Windows) in Settings. A laptop Copilot key can be used: choose "Copilot key (F23)". That key reports press and release together, so Flow always treats it as tap to start and tap again to stop, whichever mode is selected; Settings > Dictation > Test my key tells you whether any key can be held. In hold mode any key also works that way: hold to record while it is down, or tap quickly to keep recording until you tap again. Windows may still run its own Copilot action; if so, remap the key to a plain key with PowerToys Keyboard Manager.
@@ -71,14 +71,7 @@ Start-Process -FilePath '.\apps\desktop\release\Flow.Setup.0.0.26.exe'
 
 The installer is written to `apps/desktop/release/`. To update an existing clone, run `git pull --ff-only` and `pnpm install` before rebuilding.
 
-Optional live checks with your key:
-
-```powershell
-$env:GEMINI_API_KEY = "<key>"
-pnpm cleanup "um so like i think we should ship it tomorrow"
-pnpm --filter @flow/core test          # also runs the 22 live adversarial cases
-pnpm --filter @flow/core compare-stt -- clip.wav --models gemini-3.5-transcribe-live
-```
+For a live check, launch the app, sign in and choose **Test connection** in Dictation settings. Then record a short phrase to check transcription and insertion.
 
 ## macOS (untested)
 
@@ -98,12 +91,12 @@ Not supported for now. Global key hooks and synthetic paste are restricted on Wa
 
 ## Cost
 
-Settings > Usage shows this month's audio minutes, tokens and an estimated cost. Cleanup is $0.30 / $2.50 per 1M tokens (a dictated paragraph is a small fraction of a cent). The live-transcription price is not clearly published: third-party listings range from about $0.54 per audio hour to per-token rates of similar size. The app defaults to $0.54/hour and lets you change it. At $0.54/hour, 30 minutes of dictation every day is about $8 a month for speech alone, which is above the $5 target. Light use (10 minutes a day) is about $2.70. Check Google's pricing page and set the real figure.
+Settings > Usage shows gateway requests and tokens for your signed-in account.
 
 ## Privacy
 
-- Audio goes only to Google's API. It is never saved.
-- The API key is encrypted with the OS keychain (Electron `safeStorage`) in its own file, never in the config JSON, never logged.
+- Audio is streamed to the AiMagic gateway, which relays it to Gemini for transcription.
+- Flow encrypts your AiMagic gateway session on the device.
 - The debug log (`flow-debug.log` in the app data folder) holds timings and redacted error details, never audio or transcripts.
 - With "Use the window title to spell names" on, the title of the window you dictate into is sent to Google with your words, as a spelling hint only. It is never stored by Flow.
 - "Learn style" sends your pasted samples to Google once; the samples are not stored.

@@ -32,4 +32,8 @@ const MESSAGES: Record<ErrorKind, string> = {
   other: 'Dictation failed.',
 };
 
-export const friendlyMessage = (e: unknown): string => MESSAGES[classifyError(e)];
+export function friendlyMessage(e: unknown): string {
+  if (typeof e === 'object' && e !== null && 'status' in e && e.status === 403)
+    return 'Your account does not have access to this feature.';
+  return MESSAGES[classifyError(e)];
+}

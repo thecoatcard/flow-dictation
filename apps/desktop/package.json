@@ -10,12 +10,12 @@
     "dev": "pnpm build && electron .",
     "dist": "pnpm build && electron-builder",
     "verify-overlay": "pnpm build && electron scripts/verify-overlay.mjs",
-    "test": "vitest run --passWithNoTests",
+    "test": "vitest run --dir src",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "icons": "node scripts/make-icons.mjs"
   },
   "dependencies": {
-    "active-win": "^9.0.0",
+    "get-windows": "^10.0.0",
     "electron-updater": "^6.6.2",
     "koffi": "^3.3.8",
     "uiohook-napi": "^1.5.5"
@@ -23,7 +23,7 @@
   "devDependencies": {
     "@flow/core": "workspace:^",
     "@types/node": "^22.0.0",
-    "electron": "^33.0.0",
+    "electron": "^43.8.13",
     "electron-builder": "^26.18.0",
     "esbuild": "^0.28.2",
     "png-to-ico": "^3.0.2",
@@ -47,12 +47,13 @@
       "dist/**/*",
       "assets/**/*",
       "package.json",
-      "!dist/**/*.map"
+      "!dist/**/*.map",
+      "!dist/**/*.test.*"
     ],
     "asarUnpack": [
       "**/node_modules/uiohook-napi/**",
       "**/node_modules/koffi/**",
-      "**/node_modules/active-win/**"
+      "**/node_modules/get-windows/**"
     ],
     "win": {
       "target": "nsis",

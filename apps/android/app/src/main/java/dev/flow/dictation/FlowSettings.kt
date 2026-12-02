@@ -206,13 +206,17 @@ class FlowSettings(context: Context) {
         if (!isLoggedIn()) return null
         val token = gatewayAccessToken() ?: return null
         val url = try { GatewayProtocol.normalizeBaseUrl(gatewayBaseUrl) } catch (_: Exception) { return null }
+        val boundId = installationId
         return GatewayCredentials(
             baseUrl = url,
             accessToken = token,
-            installationId = installationId,
+            installationId = boundId,
             refreshToken = gatewayRefreshToken(),
-            tokenProvider = { gatewayAccessToken() },
-            onTokensRefreshed = { refreshed -> applyRefreshedSession(refreshed) },
+            tokenProvider = { if (prefs.getString(KEY_INSTALLATION_ID, null) == boundId) gatewayAccessToken() else null },
+            onTokensRefreshed = { refreshed ->
+                if (prefs.getString(KEY_INSTALLATION_ID, null) == boundId && refreshed.installationId == boundId)
+                    applyRefreshedSession(refreshed)
+            },
         )
     }
 
