@@ -104,7 +104,6 @@
   // ---------- navigation ----------
   const nav = $('nav');
   const navButtons = Array.from(nav.querySelectorAll<HTMLButtonElement>('button[data-page]'));
-  const indicator = nav.querySelector<HTMLElement>('.nav-ind')!;
   const pageHooks: Record<string, () => void> = {};
 
   const main = $('settings-main');
@@ -144,11 +143,9 @@
 
   function go(page: string, focusContent = false): void {
     if (!navButtons.some((button) => button.dataset.page === page)) return;
-    navButtons.forEach((button, index) => {
-      if (button.dataset.page === page) {
-        button.setAttribute('aria-current', 'page');
-        indicator.style.setProperty('--nav-index', String(index));
-      } else button.removeAttribute('aria-current');
+    navButtons.forEach((button) => {
+      if (button.dataset.page === page) button.setAttribute('aria-current', 'page');
+      else button.removeAttribute('aria-current');
     });
     const section = $('page-' + page);
     showPage(section);
@@ -163,6 +160,20 @@
   navButtons.forEach((b) =>
     b.addEventListener('click', (e) => go(b.dataset.page!, e.detail === 0)),
   );
+  // Filter the sidebar as the user types and hide groups that end up empty.
+  on('nav-search', 'input', () => {
+    const q = $<HTMLInputElement>('nav-search').value.trim().toLowerCase();
+    let shown = 0;
+    navButtons.forEach((b) => {
+      const hit = !q || (b.textContent ?? '').toLowerCase().includes(q);
+      b.hidden = !hit;
+      if (hit) shown += 1;
+    });
+    nav.querySelectorAll<HTMLElement>('.nav-group').forEach((g) => {
+      g.hidden = !g.querySelector('button[data-page]:not([hidden])');
+    });
+    nav.querySelector<HTMLElement>('.nav-empty')!.hidden = shown > 0;
+  });
 
   // ---------- segmented controls ----------
   function seg(id: string, pick: (v: string) => void): (v: string) => void {
@@ -1036,7 +1047,7 @@
         action: {
           label: 'Go to sign in',
           run: () => {
-            $('acct-email').scrollIntoView({ block: 'center' });
+            go('account');
             $('acct-email').focus();
           },
         },
@@ -1506,7 +1517,18 @@
   );
 
   // ---------- updates ----------
+  const fmtBytes = (n: number): string =>
+    n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`;
+  const fmtWhen = (ms?: number): string => {
+    if (!ms) return 'Not yet';
+    const mins = Math.round((Date.now() - ms) / 60000);
+    if (mins < 1) return 'Just now';
+    if (mins < 60) return `${mins} min ago`;
+    return new Date(ms).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+  };
+  let lastUpdate: UpdateStatusDto | null = null;
   const paintUpdate = (u: UpdateStatusDto): void => {
+    lastUpdate = u;
     $('upd-version').textContent = u.version;
     const check = $<HTMLButtonElement>('upd-check');
     const install = $<HTMLButtonElement>('upd-install');
@@ -1514,22 +1536,55 @@
     check.style.display = u.state === 'ready' ? 'none' : '';
     busy(check, u.state === 'checking' || u.state === 'downloading');
     check.disabled = check.disabled || u.state === 'unavailable';
-    const detail: Record<UpdateStatusDto['state'], string> = {
-      idle: 'Installed version. Updates are checked at startup and once a day.',
-      checking: 'Checking GitHub for a newer version…',
-      downloading: `Downloading version ${u.latest ?? ''}${u.percent === undefined ? '' : ` (${u.percent}%)`}…`,
-      ready: `Version ${u.latest ?? ''} is ready. It installs when you quit Flow, or restart now.`,
-      uptodate: 'You have the latest version.',
-      error: 'Installed version.',
-      unavailable: 'Installed version.',
+    const downloading = u.state === 'downloading';
+    const sized = downloading && u.total ? ` (${fmtBytes(u.transferred ?? 0)} of ${fmtBytes(u.total)})` : '';
+    const title: Record<UpdateStatusDto['state'], string> = {
+      idle: 'Flow is installed',
+      checking: 'Checking for updates...',
+      downloading: `Downloading version ${u.latest ?? ''}`,
+      ready: `Version ${u.latest ?? ''} is ready`,
+      uptodate: 'You are up to date',
+      error: 'Could not check for updates',
+      unavailable: 'Updates are off here',
     };
+    const detail: Record<UpdateStatusDto['state'], string> = {
+      idle: `You have version ${u.version}.`,
+      checking: 'Looking for a newer version.',
+      downloading: `${u.percent === undefined ? '' : `${u.percent}% done`}${sized}`,
+      ready: 'It installs when you quit Flow, or restart now.',
+      uptodate: `You have the latest version, ${u.version}.`,
+      error: 'Check your connection and try again.',
+      unavailable: 'Updates work in the installed app.',
+    };
+    $('upd-title').textContent = title[u.state];
     $('upd-detail').textContent = detail[u.state];
+    $('upd-hero').dataset.state = u.state;
+    $('upd-bar').hidden = !downloading;
+    $('upd-bar-fill').style.width = `${u.percent ?? 0}%`;
+    $('upd-latest').textContent = u.latest ?? '-';
+    $('upd-checked').textContent = fmtWhen(u.checkedAt);
+    $('upd-date-row').hidden = !u.releaseDate;
+    if (u.releaseDate) {
+      $('upd-date').textContent = new Date(u.releaseDate).toLocaleDateString(undefined, { dateStyle: 'medium' });
+    }
+    $('upd-size-row').hidden = !u.size;
+    if (u.size) $('upd-size').textContent = fmtBytes(u.size);
+    const hasNotes = !!u.notes;
+    $('upd-notes-title').textContent =
+      u.latest && u.latest !== u.version ? `What is new in ${u.latest}` : 'What changed';
+    $('upd-notes').textContent = hasNotes ? u.notes! : 'Release notes are on the release page.';
+    $('upd-notes').classList.toggle('empty', !hasNotes);
     say(
       $('upd-msg'),
       u.state === 'error' || u.state === 'unavailable' ? (u.message ?? '') : '',
       u.state === 'error',
     );
   };
+  on('upd-release-link', 'click', () => {
+    if (!lastUpdate) return;
+    const tag = lastUpdate.state === 'ready' || lastUpdate.state === 'downloading' ? (lastUpdate.latest ?? lastUpdate.version) : lastUpdate.version;
+    void api.openExternal(`https://github.com/thecoatcard/flow-dictation/releases/tag/v${tag}`);
+  });
   on(
     'upd-check',
     'click',

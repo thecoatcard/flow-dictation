@@ -8,6 +8,7 @@ import {
   nativeTheme,
   powerMonitor,
   screen,
+  shell,
   Tray,
 } from 'electron';
 import { randomUUID } from 'node:crypto';
@@ -808,6 +809,18 @@ if (!app.requestSingleInstanceLock()) {
     });
     uIOhook.start();
 
+    ipcMain.handle('links:open-external', async (event, value: unknown) => {
+      if (!settings || event.sender !== settings.webContents) return false;
+      if (typeof value !== 'string' || value.length > 2048) return false;
+      try {
+        const url = new URL(value);
+        if (!['http:', 'https:', 'mailto:'].includes(url.protocol) || url.username || url.password) return false;
+        await shell.openExternal(url.href);
+        return true;
+      } catch {
+        return false;
+      }
+    });
     ipcMain.handle('update:get', () => getUpdateStatus());
     ipcMain.handle('update:check', () => checkForUpdatesNow());
     ipcMain.handle('update:install', () => installUpdateNow());

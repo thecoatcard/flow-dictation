@@ -81,7 +81,13 @@ interface UpdateStatusDto {
   version: string;
   latest?: string;
   percent?: number;
+  transferred?: number;
+  total?: number;
   message?: string;
+  checkedAt?: number;
+  releaseDate?: string;
+  notes?: string;
+  size?: number;
 }
 
 interface UsageDto {
@@ -227,6 +233,7 @@ declare const flowApi: {
     removeHistory(id: string): Promise<void>;
     clearHistory(): Promise<void>;
     correctHistory(id: string, text: string): Promise<string[]>;
+    openExternal(url: string): Promise<boolean>;
     getUpdate(): Promise<UpdateStatusDto>;
     checkUpdate(): Promise<void>;
     installUpdate(): Promise<void>;

@@ -103,6 +103,7 @@ contextBridge.exposeInMainWorld('flowApi', {
     removeHistory: (id: string) => ipcRenderer.invoke('history:remove', id),
     clearHistory: () => ipcRenderer.invoke('history:clear'),
     correctHistory: (id: string, text: string) => ipcRenderer.invoke('history:correct', id, text),
+    openExternal: (url: string) => ipcRenderer.invoke('links:open-external', url),
     getUpdate: () => ipcRenderer.invoke('update:get'),
     checkUpdate: () => ipcRenderer.invoke('update:check'),
     installUpdate: () => ipcRenderer.invoke('update:install'),
