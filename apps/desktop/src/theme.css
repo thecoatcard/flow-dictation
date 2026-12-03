@@ -40,130 +40,199 @@
   color-scheme: light dark;
 
   /* Surfaces */
-  --background: 220 25% 99%;
+  --background: 220 20% 98.5%;
+  --surface-subtle: 220 18% 96%;
   --card: 0 0% 100%;
   --popover: 0 0% 100%;
   --surface-glass: 0 0% 100%;
-  --foreground: 222 47% 11%;
-  --card-foreground: 222 47% 11%;
-  --popover-foreground: 222 47% 11%;
+  --foreground: 222 32% 11%;
+  --card-foreground: 222 32% 11%;
+  --popover-foreground: 222 32% 11%;
 
   /* Brand */
   --primary: 221 83% 53%;
+  --primary-hover: 221 83% 47%;
   --primary-foreground: 0 0% 100%;
-  --primary-glow: 217 91% 60%;
-  --secondary: 210 20% 96%;
-  --secondary-foreground: 222 47% 11%;
-  --muted: 210 15% 96%;
-  --muted-foreground: 215 16% 47%;
-  --accent: 210 25% 94%;
-  --accent-foreground: 222 47% 11%;
+  --primary-glow: 221 83% 53%;
+  --secondary: 220 16% 95%;
+  --secondary-foreground: 222 32% 11%;
+  --muted: 220 16% 95%;
+  --muted-foreground: 218 14% 44%;
+  --accent: 220 18% 93%;
+  --accent-foreground: 222 32% 11%;
 
   /* Status */
-  --destructive: 0 84% 60%;
+  --destructive: 0 76% 50%;
   --destructive-foreground: 0 0% 100%;
-  --success: 142 71% 45%;
+  --success: 152 62% 38%;
   --success-foreground: 0 0% 100%;
-  --warning: 38 92% 50%;
-  --warning-foreground: 0 0% 5%;
-  --info: 199 89% 48%;
+  --warning: 36 92% 46%;
+  --warning-foreground: 0 0% 8%;
+  --info: 204 86% 45%;
   --info-foreground: 0 0% 100%;
-  /* Readable text versions of the status colors on the page background */
-  --destructive-text: 0 72% 45%;
-  --success-text: 142 71% 28%;
-  --warning-text: 30 90% 33%;
-  --info-text: 199 89% 34%;
-  /* Recording red for the pill and mic */
-  --recording: 0 84% 60%;
+  --destructive-text: 0 72% 44%;
+  --success-text: 152 68% 28%;
+  --warning-text: 32 92% 32%;
+  --info-text: 204 86% 36%;
+  --recording: 0 76% 52%;
 
   /* Lines and inputs */
-  --border: 214 32% 91%;
-  --input: 214 32% 91%;
+  --border: 220 15% 89%;
+  --border-strong: 220 14% 80%;
+  --input: 220 15% 86%;
   --ring: 221 83% 53%;
-  --radius: 0.625rem;
+  --switch-track: 220 14% 82%;
 
-  /* Elevation */
-  --shadow-ink: 222 47% 11%;
-  --shadow-card:
-    0 1px 2px hsl(var(--shadow-ink) / 0.05), 0 8px 24px -12px hsl(var(--shadow-ink) / 0.14);
-  --shadow-float:
-    0 1px 2px hsl(var(--shadow-ink) / 0.06), 0 10px 28px -10px hsl(var(--shadow-ink) / 0.28),
-    0 18px 44px -22px hsl(var(--primary-glow) / 0.28);
-  --gradient-primary: linear-gradient(135deg, hsl(var(--primary)), hsl(var(--primary-glow)));
+  /* Radii */
+  --radius-sm: 6px;
+  --radius: 8px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
+  --radius-pill: 9999px;
+
+  /* Elevation: restrained neutral shadows */
+  --shadow-xs: 0 1px 2px hsl(222 32% 11% / 0.04);
+  --shadow-sm: 0 1px 3px hsl(222 32% 11% / 0.06), 0 1px 2px -1px hsl(222 32% 11% / 0.04);
+  --shadow-md: 0 6px 18px -6px hsl(222 32% 11% / 0.1), 0 2px 6px -2px hsl(222 32% 11% / 0.05);
+  --shadow-lg: 0 16px 40px -12px hsl(222 32% 11% / 0.16), 0 4px 12px -4px hsl(222 32% 11% / 0.06);
+  --shadow-card: var(--shadow-xs);
+  --shadow-float: 0 10px 28px -6px hsl(222 32% 11% / 0.18), 0 2px 6px -1px hsl(222 32% 11% / 0.08);
+  --gradient-primary: hsl(var(--primary));
 
   /* Typography */
   --font-sans: 'Inter', system-ui, 'Segoe UI Variable Text', 'Segoe UI', sans-serif;
   --font-heading: 'Outfit', 'Inter', system-ui, 'Segoe UI Variable Display', 'Segoe UI', sans-serif;
-  --font-mono: ui-monospace, 'Cascadia Mono', 'Cascadia Code', Consolas, 'Courier New', monospace;
+  --font-mono: 'Cascadia Code', 'Cascadia Mono', ui-monospace, Consolas, 'Courier New', monospace;
 
-  /* Motion (150 to 250 ms for most things) */
-  --motion-fast: 150ms;
+  /* Motion */
+  --motion-fast: 140ms;
   --motion-base: 200ms;
-  --motion-slow: 250ms;
+  --motion-slow: 260ms;
   --ease-enter: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-change: cubic-bezier(0.2, 0.7, 0.25, 1);
   --ease-exit: cubic-bezier(0.4, 0, 1, 1);
-  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
   --motion-distance: 1;
 
-  /* Compatibility names used by the floating icon and answer card */
-  --flow-glass: hsl(var(--popover) / 0.95);
+  /* Floating windows (overlay & answer card) */
+  --flow-glass: hsl(var(--card));
   --flow-ink: hsl(var(--foreground));
   --flow-muted: hsl(var(--muted-foreground));
   --flow-accent: hsl(var(--primary));
   --flow-ok: hsl(var(--success-text));
-  --flow-warn: hsl(var(--warning));
+  --flow-warn: hsl(var(--warning-text));
   --flow-red: hsl(var(--recording));
   --flow-font: var(--font-sans);
-  --flow-radius-control: calc(var(--radius) - 2px);
-  --flow-radius-panel: calc(var(--radius) + 6px);
-  --flow-radius-float: 20px;
+  --flow-radius-control: var(--radius-md);
+  --flow-radius-panel: var(--radius-lg);
+  --flow-radius-float: var(--radius-xl);
   --flow-ring: inset 0 0 0 1px hsl(var(--border));
   --flow-shadow: var(--shadow-float);
 }
 
+:root.theme-dark {
+  color-scheme: dark;
+
+  --background: 224 20% 7.5%;
+  --surface-subtle: 224 22% 6%;
+  --card: 224 18% 10.5%;
+  --popover: 224 18% 11.5%;
+  --surface-glass: 224 18% 10%;
+  --foreground: 214 25% 96%;
+  --card-foreground: 214 25% 96%;
+  --popover-foreground: 214 25% 96%;
+
+  --primary: 217 90% 62%;
+  --primary-hover: 217 90% 67%;
+  --primary-foreground: 224 30% 8%;
+  --primary-glow: 217 90% 62%;
+  --secondary: 222 16% 15%;
+  --secondary-foreground: 214 25% 96%;
+  --muted: 222 16% 14%;
+  --muted-foreground: 216 14% 62%;
+  --accent: 222 16% 17.5%;
+  --accent-foreground: 214 25% 96%;
+
+  --destructive: 0 68% 48%;
+  --destructive-foreground: 0 0% 100%;
+  --success: 152 60% 46%;
+  --warning: 38 92% 54%;
+  --info: 202 86% 56%;
+  --info-foreground: 0 0% 6%;
+  --destructive-text: 0 84% 68%;
+  --success-text: 152 62% 54%;
+  --warning-text: 38 92% 58%;
+  --info-text: 202 86% 62%;
+  --recording: 0 84% 64%;
+
+  --border: 222 15% 18%;
+  --border-strong: 222 14% 26%;
+  --input: 222 15% 21%;
+  --ring: 217 90% 62%;
+  --switch-track: 222 14% 26%;
+
+  --shadow-xs: 0 1px 2px rgb(0 0 0 / 0.24);
+  --shadow-sm: 0 2px 6px -1px rgb(0 0 0 / 0.3), 0 1px 2px rgb(0 0 0 / 0.2);
+  --shadow-md: 0 10px 24px -8px rgb(0 0 0 / 0.42), 0 2px 6px rgb(0 0 0 / 0.24);
+  --shadow-lg: 0 20px 48px -12px rgb(0 0 0 / 0.56), 0 6px 16px -4px rgb(0 0 0 / 0.3);
+  --shadow-card: var(--shadow-xs);
+  --shadow-float: 0 12px 32px -6px rgb(0 0 0 / 0.55), 0 2px 6px rgb(0 0 0 / 0.35);
+}
+
 @media (prefers-color-scheme: dark) {
-  :root {
-    --background: 222 47% 4%;
-    --card: 222 47% 6%;
-    --popover: 222 47% 7%;
-    --surface-glass: 222 47% 8%;
-    --foreground: 210 40% 98%;
-    --card-foreground: 210 40% 98%;
-    --popover-foreground: 210 40% 98%;
+  :root:not(.theme-light):not(.theme-dark) {
+    color-scheme: dark;
 
-    --primary: 217 91% 60%;
-    --primary-foreground: 222 47% 5%;
-    --primary-glow: 221 83% 53%;
-    --secondary: 217 19% 15%;
-    --secondary-foreground: 210 40% 98%;
-    --muted: 217 19% 12%;
-    --muted-foreground: 215 20% 65%;
-    --accent: 217 19% 18%;
-    --accent-foreground: 210 40% 98%;
+    --background: 224 20% 7.5%;
+    --surface-subtle: 224 22% 6%;
+    --card: 224 18% 10.5%;
+    --popover: 224 18% 11.5%;
+    --surface-glass: 224 18% 10%;
+    --foreground: 214 25% 96%;
+    --card-foreground: 214 25% 96%;
+    --popover-foreground: 214 25% 96%;
 
-    --destructive: 0 62% 30%;
-    --destructive-foreground: 210 40% 98%;
-    --success: 142 71% 45%;
-    --warning: 38 92% 50%;
-    --info: 199 89% 48%;
-    --info-foreground: 0 0% 5%;
-    --destructive-text: 0 84% 70%;
-    --success-text: 142 71% 55%;
+    --primary: 217 90% 62%;
+    --primary-hover: 217 90% 67%;
+    --primary-foreground: 224 30% 8%;
+    --primary-glow: 217 90% 62%;
+    --secondary: 222 16% 15%;
+    --secondary-foreground: 214 25% 96%;
+    --muted: 222 16% 14%;
+    --muted-foreground: 216 14% 62%;
+    --accent: 222 16% 17.5%;
+    --accent-foreground: 214 25% 96%;
+
+    --destructive: 0 68% 48%;
+    --destructive-foreground: 0 0% 100%;
+    --success: 152 60% 46%;
+    --warning: 38 92% 54%;
+    --info: 202 86% 56%;
+    --info-foreground: 0 0% 6%;
+    --destructive-text: 0 84% 68%;
+    --success-text: 152 62% 54%;
     --warning-text: 38 92% 58%;
-    --info-text: 199 89% 58%;
-    --recording: 0 84% 62%;
+    --info-text: 202 86% 62%;
+    --recording: 0 84% 64%;
 
-    --border: 217 19% 18%;
-    --input: 217 19% 18%;
-    --ring: 224 76% 48%;
+    --border: 222 15% 18%;
+    --border-strong: 222 14% 26%;
+    --input: 222 15% 21%;
+    --ring: 217 90% 62%;
+    --switch-track: 222 14% 26%;
 
-    --shadow-ink: 0 0% 0%;
-    --shadow-card: 0 1px 2px hsl(0 0% 0% / 0.4), 0 10px 30px -12px hsl(0 0% 0% / 0.55);
-    --shadow-float:
-      0 1px 2px hsl(0 0% 0% / 0.5), 0 12px 32px -10px hsl(0 0% 0% / 0.6),
-      0 0 28px -8px hsl(var(--primary-glow) / 0.3);
+    --shadow-xs: 0 1px 2px rgb(0 0 0 / 0.24);
+    --shadow-sm: 0 2px 6px -1px rgb(0 0 0 / 0.3), 0 1px 2px rgb(0 0 0 / 0.2);
+    --shadow-md: 0 10px 24px -8px rgb(0 0 0 / 0.42), 0 2px 6px rgb(0 0 0 / 0.24);
+    --shadow-lg: 0 20px 48px -12px rgb(0 0 0 / 0.56), 0 6px 16px -4px rgb(0 0 0 / 0.3);
+    --shadow-card: var(--shadow-xs);
+    --shadow-float: 0 12px 32px -6px rgb(0 0 0 / 0.55), 0 2px 6px rgb(0 0 0 / 0.35);
   }
+}
+
+:root.theme-light {
+  color-scheme: light;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -368,49 +437,47 @@ textarea {
   justify-content: center;
   gap: 6px;
   min-height: 34px;
-  padding: 0 14px;
-  border: 1px solid hsl(var(--border));
-  border-radius: var(--radius);
-  background: hsl(var(--secondary));
-  color: hsl(var(--secondary-foreground));
+  padding: 0 13px;
+  border: 1px solid hsl(var(--input));
+  border-radius: var(--radius-md);
+  background: hsl(var(--card));
+  color: hsl(var(--foreground));
+  font-size: 13px;
   font-weight: 500;
   cursor: pointer;
+  box-shadow: var(--shadow-xs);
   transition:
     transform var(--motion-fast) var(--ease-change),
-    box-shadow var(--motion-base) ease,
     background-color var(--motion-fast) ease,
     border-color var(--motion-fast) ease,
-    color var(--motion-fast) ease,
-    filter var(--motion-fast) ease;
+    color var(--motion-fast) ease;
 }
 .btn:hover:not(:disabled) {
   background: hsl(var(--accent));
-  border-color: hsl(var(--muted-foreground) / 0.4);
-  transform: translateY(calc(-1px * var(--motion-distance)));
+  border-color: hsl(var(--border-strong));
 }
 .btn:active:not(:disabled) {
-  transform: translateY(0) scale(0.98);
+  transform: scale(0.98);
 }
 .btn:disabled {
-  opacity: 0.5;
-  cursor: default;
+  opacity: 0.48;
+  cursor: not-allowed;
 }
 .btn.primary {
-  background: var(--gradient-primary);
+  background: hsl(var(--primary));
   border-color: transparent;
   color: hsl(var(--primary-foreground));
   font-weight: 600;
-  box-shadow: 0 6px 16px -6px hsl(var(--primary-glow) / 0.55);
 }
 .btn.primary:hover:not(:disabled) {
-  background: var(--gradient-primary);
-  filter: brightness(1.06);
-  box-shadow: 0 10px 22px -8px hsl(var(--primary-glow) / 0.65);
+  background: hsl(var(--primary-hover));
+  border-color: transparent;
 }
 .btn.quiet {
   background: transparent;
   border-color: transparent;
   color: hsl(var(--muted-foreground));
+  box-shadow: none;
 }
 .btn.quiet:hover:not(:disabled) {
   background: hsl(var(--accent));
@@ -425,7 +492,7 @@ textarea {
 }
 .btn.danger:hover:not(:disabled) {
   background: hsl(var(--destructive));
-  filter: brightness(1.1);
+  filter: brightness(1.08);
 }
 .btn.busy {
   position: relative;
@@ -570,3 +637,300 @@ textarea:focus-visible {
   opacity: 1;
   transform: translate(-50%, 0);
 }
+
+/* >>> coatcard palettes (generated) >>> */
+/* Palettes ported from CoatcardAi (apps/desktop/src/themes). Selected with <html data-palette="id"> plus the matching theme-dark / theme-light class. */
+:root[data-palette="coatcard-dark"] {
+  color-scheme: dark;
+  --background: 225.9 45.9% 7.3%;
+  --surface-subtle: 225 53.3% 5.9%;
+  --card: 225.6 43.9% 11.2%;
+  --popover: 223.1 41% 15.3%;
+  --surface-glass: 225.6 43.9% 11.2%;
+  --foreground: 225 57.1% 94.5%;
+  --card-foreground: 225 57.1% 94.5%;
+  --popover-foreground: 225 57.1% 94.5%;
+  --primary: 233.1 100% 77.8%;
+  --primary-hover: 233.1 100% 82.8%;
+  --primary-foreground: 225.9 45.9% 7.3%;
+  --primary-glow: 233.1 100% 77.8%;
+  --secondary: 223.1 41% 15.3%;
+  --secondary-foreground: 225 57.1% 94.5%;
+  --muted: 223.1 41% 15.3%;
+  --muted-foreground: 223.6 28.2% 69.4%;
+  --accent: 223.5 39.2% 20%;
+  --accent-foreground: 225 57.1% 94.5%;
+  --destructive: 352.3 69.4% 51.4%;
+  --destructive-foreground: 0 0% 100%;
+  --success: 141.9 69.2% 58%;
+  --success-foreground: 0 0% 8%;
+  --warning: 43.3 96.4% 56.3%;
+  --warning-foreground: 0 0% 8%;
+  --info: 213.1 93.9% 67.8%;
+  --info-foreground: 0 0% 100%;
+  --border: 224.6 36.1% 19%;
+  --border-strong: 224.3 33.3% 27.1%;
+  --input: 224.3 33.3% 27.1%;
+  --ring: 233.1 100% 77.8%;
+  --switch-track: 224.3 33.3% 27.1%;
+  --success-text: 141.9 69.2% 58%;
+  --warning-text: 43.3 96.4% 56.3%;
+  --error-text: 0 100% 74.1%;
+  --destructive-text: 0 100% 74.1%;
+  --info-text: 213.1 93.9% 67.8%;
+  --destructive-solid: 352.3 69.4% 51.4%;
+  --recording: 0 100% 74.1%;
+  --shadow-xs: 0 1px 2px rgb(0 0 0 / 0.24);
+  --shadow-sm: 0 2px 6px -1px rgb(0 0 0 / 0.3), 0 1px 2px rgb(0 0 0 / 0.2);
+  --shadow-md: 0 10px 24px -8px rgb(0 0 0 / 0.42), 0 2px 6px rgb(0 0 0 / 0.24);
+  --shadow-lg: 0 20px 48px -12px rgb(0 0 0 / 0.56), 0 6px 16px -4px rgb(0 0 0 / 0.3);
+  --shadow-card: 0 1px 2px rgb(0 0 0 / 0.24);
+  --shadow-float: 0 12px 32px -6px rgb(0 0 0 / 0.55), 0 2px 6px rgb(0 0 0 / 0.35);
+  --flow-shadow: 0 12px 32px -6px rgb(0 0 0 / 0.55), 0 2px 6px rgb(0 0 0 / 0.35);
+}
+
+:root[data-palette="coatcard-light"] {
+  color-scheme: light;
+  --background: 222.9 46.7% 97.1%;
+  --surface-subtle: 223.6 44% 95.1%;
+  --card: 0 0% 100%;
+  --popover: 223.6 44% 95.1%;
+  --surface-glass: 0 0% 100%;
+  --foreground: 229.1 33.3% 12.9%;
+  --card-foreground: 229.1 33.3% 12.9%;
+  --popover-foreground: 229.1 33.3% 12.9%;
+  --primary: 236.3 70% 59.4%;
+  --primary-hover: 236.3 70% 53.4%;
+  --primary-foreground: 0 0% 100%;
+  --primary-glow: 236.3 70% 59.4%;
+  --secondary: 223.6 44% 95.1%;
+  --secondary-foreground: 229.1 33.3% 12.9%;
+  --muted: 223.6 44% 95.1%;
+  --muted-foreground: 224.3 19.8% 41.6%;
+  --accent: 222.4 43.6% 92.4%;
+  --accent-foreground: 229.1 33.3% 12.9%;
+  --destructive: 354.1 65.1% 50.6%;
+  --destructive-foreground: 0 0% 100%;
+  --success: 142.4 71.8% 29.2%;
+  --success-foreground: 0 0% 100%;
+  --warning: 33.1 92.3% 30.4%;
+  --warning-foreground: 0 0% 100%;
+  --info: 212.7 75.6% 46.7%;
+  --info-foreground: 0 0% 100%;
+  --border: 223.3 36% 90.2%;
+  --border-strong: 224.4 29% 81.8%;
+  --input: 224.4 29% 81.8%;
+  --ring: 236.3 70% 59.4%;
+  --switch-track: 224.4 29% 81.8%;
+  --success-text: 142.4 71.8% 29.2%;
+  --warning-text: 33.1 92.3% 30.4%;
+  --error-text: 0 66.4% 46.7%;
+  --destructive-text: 0 66.4% 46.7%;
+  --info-text: 212.7 75.6% 46.7%;
+  --destructive-solid: 354.1 65.1% 50.6%;
+  --recording: 0 66.4% 46.7%;
+  --shadow-xs: 0 1px 2px rgb(30 40 90 / 0.05);
+  --shadow-sm: 0 1px 3px rgb(30 40 90 / 0.08), 0 1px 2px -1px rgb(30 40 90 / 0.05);
+  --shadow-md: 0 6px 18px -6px rgb(30 40 90 / 0.12), 0 2px 6px -2px rgb(30 40 90 / 0.06);
+  --shadow-lg: 0 16px 40px -12px rgb(30 40 90 / 0.18), 0 4px 12px -4px rgb(30 40 90 / 0.07);
+  --shadow-card: 0 1px 2px rgb(30 40 90 / 0.05);
+  --shadow-float: 0 10px 28px -6px rgb(30 40 90 / 0.2), 0 2px 6px -1px rgb(30 40 90 / 0.09);
+  --flow-shadow: 0 10px 28px -6px rgb(30 40 90 / 0.2), 0 2px 6px -1px rgb(30 40 90 / 0.09);
+}
+
+:root[data-palette="dark-modern-like"] {
+  color-scheme: dark;
+  --background: 240 1.8% 10.8%;
+  --surface-subtle: 240 2.3% 8.4%;
+  --card: 240 2.9% 13.7%;
+  --popover: 240 3.4% 17.1%;
+  --surface-glass: 240 2.9% 13.7%;
+  --foreground: 240 4.9% 83.9%;
+  --card-foreground: 240 4.9% 83.9%;
+  --popover-foreground: 240 4.9% 83.9%;
+  --primary: 208.1 96.7% 64.5%;
+  --primary-hover: 208.1 96.7% 69.5%;
+  --primary-foreground: 211.2 67.6% 7.3%;
+  --primary-glow: 208.1 96.7% 64.5%;
+  --secondary: 240 3.4% 17.1%;
+  --secondary-foreground: 240 4.9% 83.9%;
+  --muted: 240 3.4% 17.1%;
+  --muted-foreground: 240 5.5% 68%;
+  --accent: 240 3.8% 20.8%;
+  --accent-foreground: 240 4.9% 83.9%;
+  --destructive: 2.7 62.1% 48.6%;
+  --destructive-foreground: 0 0% 100%;
+  --success: 136.9 50% 62.4%;
+  --success-foreground: 0 0% 8%;
+  --warning: 40.7 72.5% 62.9%;
+  --warning-foreground: 0 0% 8%;
+  --info: 208.3 100% 72.9%;
+  --info-foreground: 0 0% 8%;
+  --border: 240 3.4% 22.7%;
+  --border-strong: 240 5.9% 33.3%;
+  --input: 240 5.9% 33.3%;
+  --ring: 208.1 96.7% 64.5%;
+  --switch-track: 240 5.9% 33.3%;
+  --success-text: 136.9 50% 62.4%;
+  --warning-text: 40.7 72.5% 62.9%;
+  --error-text: 10.1 85.6% 70%;
+  --destructive-text: 10.1 85.6% 70%;
+  --info-text: 208.3 100% 72.9%;
+  --destructive-solid: 2.7 62.1% 48.6%;
+  --recording: 10.1 85.6% 70%;
+  --shadow-xs: 0 1px 2px rgb(0 0 0 / 0.24);
+  --shadow-sm: 0 2px 6px -1px rgb(0 0 0 / 0.3), 0 1px 2px rgb(0 0 0 / 0.2);
+  --shadow-md: 0 10px 24px -8px rgb(0 0 0 / 0.42), 0 2px 6px rgb(0 0 0 / 0.24);
+  --shadow-lg: 0 20px 48px -12px rgb(0 0 0 / 0.56), 0 6px 16px -4px rgb(0 0 0 / 0.3);
+  --shadow-card: 0 1px 2px rgb(0 0 0 / 0.24);
+  --shadow-float: 0 12px 32px -6px rgb(0 0 0 / 0.55), 0 2px 6px rgb(0 0 0 / 0.35);
+  --flow-shadow: 0 12px 32px -6px rgb(0 0 0 / 0.55), 0 2px 6px rgb(0 0 0 / 0.35);
+}
+
+:root[data-palette="solarized-dark-like"] {
+  color-scheme: dark;
+  --background: 192.2 100% 10.6%;
+  --surface-subtle: 192.6 100% 8.4%;
+  --card: 190.2 88.1% 13.1%;
+  --popover: 191.5 82.9% 16.1%;
+  --surface-glass: 190.2 88.1% 13.1%;
+  --foreground: 180 10.2% 75.1%;
+  --card-foreground: 180 10.2% 75.1%;
+  --popover-foreground: 180 10.2% 75.1%;
+  --primary: 204.2 78.8% 66.7%;
+  --primary-hover: 204.2 78.8% 71.7%;
+  --primary-foreground: 194 100% 8.4%;
+  --primary-glow: 204.2 78.8% 66.7%;
+  --secondary: 191.5 82.9% 16.1%;
+  --secondary-foreground: 180 10.2% 75.1%;
+  --muted: 191.5 82.9% 16.1%;
+  --muted-foreground: 180 10.1% 69%;
+  --accent: 191.2 77.3% 19%;
+  --accent-foreground: 180 10.2% 75.1%;
+  --destructive: 1.5 64.1% 48%;
+  --destructive-foreground: 43.8 86.7% 94.1%;
+  --success: 66.9 75% 40.8%;
+  --success-foreground: 0 0% 8%;
+  --warning: 41.5 74.6% 52.2%;
+  --warning-foreground: 0 0% 8%;
+  --info: 204.2 78.8% 66.7%;
+  --info-foreground: 0 0% 8%;
+  --border: 191.4 72.5% 21.4%;
+  --border-strong: 191.7 47.8% 31.6%;
+  --input: 191.7 47.8% 31.6%;
+  --ring: 204.2 78.8% 66.7%;
+  --switch-track: 191.7 47.8% 31.6%;
+  --success-text: 66.9 75% 40.8%;
+  --warning-text: 41.5 74.6% 52.2%;
+  --error-text: 5 100% 73.9%;
+  --destructive-text: 5 100% 73.9%;
+  --info-text: 204.2 78.8% 66.7%;
+  --destructive-solid: 1.5 64.1% 48%;
+  --recording: 5 100% 73.9%;
+  --shadow-xs: 0 1px 2px rgb(0 13 17 / 0.24);
+  --shadow-sm: 0 2px 6px -1px rgb(0 13 17 / 0.3), 0 1px 2px rgb(0 13 17 / 0.2);
+  --shadow-md: 0 10px 24px -8px rgb(0 13 17 / 0.42), 0 2px 6px rgb(0 13 17 / 0.24);
+  --shadow-lg: 0 20px 48px -12px rgb(0 13 17 / 0.56), 0 6px 16px -4px rgb(0 13 17 / 0.3);
+  --shadow-card: 0 1px 2px rgb(0 13 17 / 0.24);
+  --shadow-float: 0 12px 32px -6px rgb(0 13 17 / 0.55), 0 2px 6px rgb(0 13 17 / 0.35);
+  --flow-shadow: 0 12px 32px -6px rgb(0 13 17 / 0.55), 0 2px 6px rgb(0 13 17 / 0.35);
+}
+
+:root[data-palette="monokai-like"] {
+  color-scheme: dark;
+  --background: 75 5.9% 13.3%;
+  --surface-subtle: 75 7.4% 10.6%;
+  --card: 70 7.3% 16.1%;
+  --popover: 68.6 7.2% 19%;
+  --surface-glass: 70 7.3% 16.1%;
+  --foreground: 60 24.3% 92.7%;
+  --card-foreground: 60 24.3% 92.7%;
+  --popover-foreground: 60 24.3% 92.7%;
+  --primary: 80 75.6% 53.3%;
+  --primary-hover: 80 75.6% 58.3%;
+  --primary-foreground: 68.6 17.9% 7.6%;
+  --primary-glow: 80 75.6% 53.3%;
+  --secondary: 68.6 7.2% 19%;
+  --secondary-foreground: 60 24.3% 92.7%;
+  --muted: 68.6 7.2% 19%;
+  --muted-foreground: 60 9.5% 71%;
+  --accent: 66.7 7.8% 22.5%;
+  --accent-foreground: 60 24.3% 92.7%;
+  --destructive: 336.4 78% 42.7%;
+  --destructive-foreground: 0 0% 100%;
+  --success: 80 75.6% 53.3%;
+  --success-foreground: 0 0% 8%;
+  --warning: 54.2 69.5% 67.8%;
+  --warning-foreground: 0 0% 8%;
+  --info: 189.6 81.1% 66.9%;
+  --info-foreground: 0 0% 8%;
+  --border: 72 7.7% 25.5%;
+  --border-strong: 70 6.7% 35.3%;
+  --input: 70 6.7% 35.3%;
+  --ring: 80 75.6% 53.3%;
+  --switch-track: 70 6.7% 35.3%;
+  --success-text: 80 75.6% 53.3%;
+  --warning-text: 54.2 69.5% 67.8%;
+  --error-text: 341.1 100% 74.5%;
+  --destructive-text: 341.1 100% 74.5%;
+  --info-text: 189.6 81.1% 66.9%;
+  --destructive-solid: 336.4 78% 42.7%;
+  --recording: 341.1 100% 74.5%;
+  --shadow-xs: 0 1px 2px rgb(0 0 0 / 0.24);
+  --shadow-sm: 0 2px 6px -1px rgb(0 0 0 / 0.3), 0 1px 2px rgb(0 0 0 / 0.2);
+  --shadow-md: 0 10px 24px -8px rgb(0 0 0 / 0.42), 0 2px 6px rgb(0 0 0 / 0.24);
+  --shadow-lg: 0 20px 48px -12px rgb(0 0 0 / 0.56), 0 6px 16px -4px rgb(0 0 0 / 0.3);
+  --shadow-card: 0 1px 2px rgb(0 0 0 / 0.24);
+  --shadow-float: 0 12px 32px -6px rgb(0 0 0 / 0.55), 0 2px 6px rgb(0 0 0 / 0.35);
+  --flow-shadow: 0 12px 32px -6px rgb(0 0 0 / 0.55), 0 2px 6px rgb(0 0 0 / 0.35);
+}
+
+:root[data-palette="high-contrast"] {
+  color-scheme: dark;
+  --background: 0 0% 0%;
+  --surface-subtle: 0 0% 0%;
+  --card: 0 0% 3.1%;
+  --popover: 0 0% 6.3%;
+  --surface-glass: 0 0% 3.1%;
+  --foreground: 0 0% 100%;
+  --card-foreground: 0 0% 100%;
+  --popover-foreground: 0 0% 100%;
+  --primary: 50 100% 52%;
+  --primary-hover: 50 100% 57%;
+  --primary-foreground: 0 0% 0%;
+  --primary-glow: 50 100% 52%;
+  --secondary: 0 0% 6.3%;
+  --secondary-foreground: 0 0% 100%;
+  --muted: 0 0% 6.3%;
+  --muted-foreground: 0 0% 90.2%;
+  --accent: 0 0% 10.2%;
+  --accent-foreground: 0 0% 100%;
+  --destructive: 349.1 100% 34.5%;
+  --destructive-foreground: 0 0% 100%;
+  --success: 120 88.4% 66.1%;
+  --success-foreground: 0 0% 8%;
+  --warning: 50 100% 52%;
+  --warning-foreground: 0 0% 8%;
+  --info: 204.8 100% 74.9%;
+  --info-foreground: 0 0% 8%;
+  --border: 0 0% 72.2%;
+  --border-strong: 0 0% 100%;
+  --input: 0 0% 100%;
+  --ring: 50 100% 52%;
+  --switch-track: 0 0% 100%;
+  --success-text: 120 88.4% 66.1%;
+  --warning-text: 50 100% 52%;
+  --error-text: 0 100% 75.1%;
+  --destructive-text: 0 100% 75.1%;
+  --info-text: 204.8 100% 74.9%;
+  --destructive-solid: 349.1 100% 34.5%;
+  --recording: 0 100% 75.1%;
+  --shadow-xs: 0 1px 2px rgb(0 0 0 / 0.24);
+  --shadow-sm: 0 2px 6px -1px rgb(0 0 0 / 0.3), 0 1px 2px rgb(0 0 0 / 0.2);
+  --shadow-md: 0 10px 24px -8px rgb(0 0 0 / 0.42), 0 2px 6px rgb(0 0 0 / 0.24);
+  --shadow-lg: 0 20px 48px -12px rgb(0 0 0 / 0.56), 0 6px 16px -4px rgb(0 0 0 / 0.3);
+  --shadow-card: 0 1px 2px rgb(0 0 0 / 0.24);
+  --shadow-float: 0 12px 32px -6px rgb(0 0 0 / 0.55), 0 2px 6px rgb(0 0 0 / 0.35);
+  --flow-shadow: 0 12px 32px -6px rgb(0 0 0 / 0.55), 0 2px 6px rgb(0 0 0 / 0.35);
+}
+/* <<< coatcard palettes <<< */

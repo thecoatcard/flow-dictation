@@ -2,6 +2,7 @@ import { cpSync } from 'node:fs';
 
 for (const f of [
   'theme.css',
+  'palette-boot.js',
   'settings.html',
   'settings.css',
   'login.html',

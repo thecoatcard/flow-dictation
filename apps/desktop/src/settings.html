@@ -9,27 +9,62 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Flow settings</title>
     <link rel="stylesheet" href="theme.css" />
+    <script src="palette-boot.js"></script>
     <link rel="stylesheet" href="settings.css" />
   </head>
   <body>
     <div class="shell">
       <aside class="rail">
-        <div class="brand"><img src="../assets/icon.png" alt="" /><span>Flow</span></div>
+        <div class="brand-row">
+          <div class="brand"><img src="../assets/icon.png" alt="" /><span>Flow</span></div>
+          <button class="icon-btn" id="flow-theme-btn" type="button" title="Theme: System" aria-label="Switch theme">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8m-4-4v4"/></svg>
+          </button>
+        </div>
         <a class="skip" href="#settings-main">Skip to settings content</a>
         <nav id="nav" aria-label="Settings sections">
           <span class="nav-ind" aria-hidden="true"></span>
-          <button data-page="dictation" aria-current="page">Dictation</button>
-          <button data-page="words">Words and tone</button>
-          <button data-page="style">Writing style</button>
-          <button data-page="usage">Usage</button>
-          <button data-page="history">History</button>
-          <button data-page="memory">Notes and reminders</button>
-          <button data-page="updates">Updates</button>
-          <button data-page="access">Permissions</button>
-          <button data-page="backup">Backup</button>
+          <button data-page="dictation" aria-current="page">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" /><path d="M19 10v2a7 7 0 0 1-14 0v-2" /><line x1="12" y1="19" x2="12" y2="22" /></svg>
+            <span>Dictation</span>
+          </button>
+          <button data-page="words">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20" /></svg>
+            <span>Words and tone</span>
+          </button>
+          <button data-page="style">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 20h9" /><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" /></svg>
+            <span>Writing style</span>
+          </button>
+          <button data-page="usage">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 3v18h18" /><path d="m7 14 4-4 3 3 5-6" /></svg>
+            <span>Usage</span>
+          </button>
+          <button data-page="history">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8" /><path d="M3 3v5h5" /><path d="M12 7v5l3 2" /></svg>
+            <span>History</span>
+          </button>
+          <button data-page="memory">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" /><path d="M13.73 21a2 2 0 0 1-3.46 0" /></svg>
+            <span>Notes and reminders</span>
+          </button>
+          <button data-page="updates">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36" /><polyline points="21 3 21 9 15 9" /></svg>
+            <span>Updates</span>
+          </button>
+          <button data-page="access">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z" /></svg>
+            <span>Permissions</span>
+          </button>
+          <button data-page="backup">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="7 10 12 15 17 10" /><line x1="12" y1="15" x2="12" y2="3" /></svg>
+            <span>Backup</span>
+          </button>
         </nav>
-        <div class="rail-foot">
-          <span class="dot" id="raildot"></span><span id="railtext">Checking…</span>
+        <div class="rail-footer">
+          <div class="rail-foot">
+            <span class="dot" id="raildot"></span><span id="railtext">Checking…</span>
+          </div>
         </div>
       </aside>
 
@@ -73,12 +108,12 @@
                 <button class="btn" id="sendotp" type="button">Send code</button>
                 <input
                   id="acct-otp"
+                  class="field-xs"
                   type="text"
                   inputmode="numeric"
                   autocomplete="one-time-code"
                   maxlength="8"
                   placeholder="Code"
-                  style="width: 90px"
                   aria-label="Sign-in code"
                 />
                 <button class="btn primary" id="verifyotp" type="button">Sign in</button>
@@ -96,15 +131,24 @@
 
           <h2>Check your microphone</h2>
           <p class="hint">
-            Speak for five seconds. The line should move as you talk, then your words appear below.
+            Speak for five seconds. The waveform moves as you talk, then your cleaned transcript appears below.
           </p>
           <div class="scope" id="scope">
+            <div class="scope-head">
+              <span class="scope-state">
+                <span class="idle-label"><span class="scope-dot" aria-hidden="true"></span>Ready</span>
+                <span class="live-label">Listening</span>
+                <span class="proc-label"><span class="scope-spinner" aria-hidden="true"></span>Transcribing</span>
+              </span>
+              <span class="scope-timer" id="recdur" aria-live="off">0.0s / 5.0s</span>
+            </div>
             <canvas id="wave" aria-label="Live microphone level"></canvas>
             <div class="bar"><i id="countdown"></i></div>
             <div class="foot">
               <div class="grow">
-                <span class="idle-label hint">Ready when you are.</span>
-                <span class="live-label">Listening</span>
+                <span class="idle-label hint">Test your active mic and see how Flow transcribes your voice.</span>
+                <span class="live-label-sub hint">Speak naturally…</span>
+                <span class="proc-label-sub hint">Cleaning up transcript…</span>
               </div>
               <button class="btn primary" id="rec" type="button">Start check</button>
             </div>
@@ -137,7 +181,7 @@
                 </div>
               </div>
               <div class="ctl">
-                <span class="t" id="cmdkey"></span>
+                <span class="flow-kbd" id="cmdkey"></span>
                 <button class="btn" id="reccmd" type="button">Record shortcut</button>
                 <button class="btn quiet" id="cmdoff" type="button">Turn off</button>
               </div>
@@ -154,7 +198,7 @@
                 </div>
               </div>
               <div class="ctl">
-                <span class="t" id="askkey"></span>
+                <span class="flow-kbd" id="askkey"></span>
                 <button class="btn" id="recask" type="button">Record shortcut</button>
                 <button class="btn quiet" id="askoff" type="button">Turn off</button>
               </div>
@@ -281,6 +325,29 @@
               </div>
               <div class="ctl">
                 <button class="btn" id="guideshow" type="button">Show again</button>
+              </div>
+            </div>
+            <div class="row">
+              <div>
+                <div class="t">Theme</div>
+                <div class="d">Choose system, dark, light or a Coatcard theme.</div>
+              </div>
+              <div class="ctl">
+                <select id="flow-theme-select" aria-label="Theme">
+                  <optgroup label="Appearance">
+                    <option value="system">System</option>
+                    <option value="dark">Dark</option>
+                    <option value="light">Light</option>
+                  </optgroup>
+                  <optgroup label="Coatcard themes">
+                    <option value="coatcard-dark">Coatcard Dark</option>
+                    <option value="coatcard-light">Coatcard Light</option>
+                    <option value="dark-modern-like">Dark Modern-like</option>
+                    <option value="solarized-dark-like">Solarized Dark-like</option>
+                    <option value="monokai-like">Monokai-like</option>
+                    <option value="high-contrast">High Contrast</option>
+                  </optgroup>
+                </select>
               </div>
             </div>
           </div>
@@ -498,10 +565,10 @@
               <div class="ctl">
                 <input
                   id="rate"
+                  class="field-xs"
                   type="number"
                   min="0"
                   step="0.01"
-                  style="width: 90px"
                   aria-label="Speech price in US dollars per hour"
                 /><button class="btn" id="saverate" type="button">Save price</button>
               </div>

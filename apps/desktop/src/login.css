@@ -1,6 +1,6 @@
-/* Flow sign-in window. Tokens, fonts and base styles come from theme.css. */
+/* Flow sign-in window. Matches AIMagic Flow auth-gate design system. */
 body {
-  font-size: 14px;
+  font-size: 13.5px;
   overflow: hidden;
 }
 
@@ -11,16 +11,11 @@ body {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 22px;
+  gap: 20px;
   padding: 24px;
 }
 .glow {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  background:
-    radial-gradient(420px 320px at 50% 46%, hsl(var(--primary-glow) / 0.16), transparent 70%),
-    radial-gradient(at 20% 85%, hsl(var(--primary) / 0.06), transparent 55%);
+  display: none;
 }
 
 .brand {
@@ -28,29 +23,28 @@ body {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
 }
 .mark {
-  width: 52px;
-  height: 52px;
-  border-radius: 16px;
+  width: 44px;
+  height: 44px;
+  border-radius: var(--radius-lg);
   display: grid;
   place-items: center;
   color: hsl(var(--primary));
-  background: linear-gradient(135deg, hsl(var(--primary) / 0.2), hsl(var(--primary) / 0.08));
-  box-shadow:
-    0 8px 24px -8px hsl(var(--primary-glow) / 0.35),
-    inset 0 0 0 1px hsl(var(--primary) / 0.14);
+  background: hsl(var(--card));
+  border: 1px solid hsl(var(--border));
+  box-shadow: var(--shadow-sm);
 }
 .mark svg {
-  width: 26px;
-  height: 26px;
+  width: 22px;
+  height: 22px;
 }
 .wordmark {
   font-family: var(--font-heading);
-  font-weight: 700;
-  font-size: 22px;
-  letter-spacing: -0.02em;
+  font-weight: 600;
+  font-size: 19px;
+  letter-spacing: -0.025em;
 }
 .wordmark span {
   color: hsl(var(--primary));
@@ -59,22 +53,20 @@ body {
 .card {
   position: relative;
   width: 100%;
-  max-width: 400px;
-  padding: 28px 26px 26px;
+  max-width: 392px;
+  padding: 28px 28px 26px;
   background: hsl(var(--card));
   border: 1px solid hsl(var(--border));
-  border-radius: calc(var(--radius) + 6px);
-  box-shadow:
-    var(--shadow-card),
-    0 28px 60px -28px hsl(var(--primary-glow) / 0.26);
-  animation: rise var(--motion-slow) var(--ease-enter) both;
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-lg);
+  animation: scale-in var(--motion-base) var(--ease-enter) both;
 }
 h1 {
   margin: 0;
   font-family: var(--font-heading);
-  font-weight: 700;
+  font-weight: 600;
   font-size: 22px;
-  letter-spacing: -0.02em;
+  letter-spacing: -0.025em;
   line-height: 1.2;
 }
 .subtitle {
@@ -85,47 +77,48 @@ h1 {
 
 label {
   display: block;
-  margin-bottom: 8px;
-  font-size: 13px;
+  margin-bottom: 6px;
+  font-size: 12.5px;
   font-weight: 500;
 }
 input {
   width: 100%;
-  height: 42px;
+  height: 40px;
   padding: 0 12px;
   font: inherit;
   color: inherit;
   background: hsl(var(--background));
   border: 1px solid hsl(var(--input));
-  border-radius: var(--radius);
+  border-radius: var(--radius-md);
   transition:
-    border-color 150ms ease,
-    box-shadow 150ms ease;
+    border-color var(--motion-fast) ease,
+    box-shadow var(--motion-fast) ease;
 }
 input::placeholder {
-  color: hsl(var(--muted-foreground) / 0.7);
+  color: hsl(var(--muted-foreground) / 0.65);
 }
 input:hover {
-  border-color: hsl(var(--muted-foreground) / 0.4);
+  border-color: hsl(var(--border-strong));
 }
 input:focus-visible {
   outline: none;
   border-color: hsl(var(--ring));
-  box-shadow: 0 0 0 3px hsl(var(--ring) / 0.22);
+  box-shadow: 0 0 0 3px hsl(var(--ring) / 0.18);
 }
 input.code {
-  height: 52px;
+  height: 50px;
   text-align: center;
-  font-family: var(--font-heading);
+  font-family: var(--font-mono);
   font-size: 24px;
   font-weight: 600;
-  letter-spacing: 0.5em;
-  padding-left: 0.5em;
+  letter-spacing: 0.45em;
+  padding-left: 0.45em;
+  font-variant-numeric: tabular-nums;
 }
 .helper {
   margin: 8px 0 0;
   color: hsl(var(--muted-foreground));
-  font-size: 12.5px;
+  font-size: 12px;
 }
 
 .referral {
@@ -137,21 +130,21 @@ input.code {
   list-style: none;
   color: hsl(var(--muted-foreground));
   font-size: 12.5px;
-  border-radius: 6px;
-  transition: color 150ms ease;
+  border-radius: 4px;
+  transition: color var(--motion-fast) ease;
 }
 .referral summary::-webkit-details-marker {
   display: none;
 }
 .referral summary:hover {
-  color: hsl(var(--primary));
+  color: hsl(var(--foreground));
 }
 .referral summary:focus-visible {
   outline: 2px solid hsl(var(--ring));
-  outline-offset: 3px;
+  outline-offset: 2px;
 }
 .referral input {
-  margin-top: 10px;
+  margin-top: 8px;
 }
 
 .links {
@@ -166,30 +159,32 @@ input.code {
   background: none;
   font: inherit;
   font-size: 12.5px;
+  font-weight: 500;
   color: hsl(var(--primary));
   cursor: pointer;
-  border-radius: 6px;
+  border-radius: 4px;
 }
 .link:hover:not(:disabled) {
   text-decoration: underline;
+  text-underline-offset: 2px;
 }
 .link:disabled {
   color: hsl(var(--muted-foreground));
-  cursor: default;
+  cursor: not-allowed;
 }
 .link:focus-visible {
   outline: 2px solid hsl(var(--ring));
-  outline-offset: 3px;
+  outline-offset: 2px;
 }
 
 .error {
   margin: 14px 0 0;
-  padding: 9px 12px;
-  font-size: 13px;
+  padding: 9px 11px;
+  font-size: 12.5px;
   color: hsl(var(--destructive-text));
-  background: hsl(var(--recording) / 0.1);
-  border: 1px solid hsl(var(--recording) / 0.3);
-  border-radius: var(--radius);
+  background: hsl(var(--destructive) / 0.1);
+  border: 1px solid hsl(var(--destructive) / 0.25);
+  border-radius: var(--radius-md);
   animation: fade-up var(--motion-base) var(--ease-enter) both;
 }
 
@@ -199,38 +194,35 @@ input.code {
   justify-content: center;
   gap: 8px;
   width: 100%;
-  height: 44px;
+  height: 40px;
   margin-top: 18px;
   font: inherit;
   font-weight: 600;
-  font-size: 14px;
+  font-size: 13.5px;
   color: hsl(var(--primary-foreground));
-  border: 0;
-  border-radius: var(--radius);
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
   cursor: pointer;
-  background: var(--gradient-primary);
-  box-shadow: 0 6px 16px -6px hsl(var(--primary-glow) / 0.55);
+  background: hsl(var(--primary));
+  box-shadow: var(--shadow-xs);
   transition:
-    transform var(--motion-base) var(--ease-change),
-    box-shadow var(--motion-base) ease,
-    filter var(--motion-fast) ease,
+    background-color var(--motion-fast) ease,
+    transform var(--motion-fast) var(--ease-change),
     opacity var(--motion-fast) ease;
 }
 .primary:hover:not(:disabled) {
-  transform: translateY(-1px);
-  filter: brightness(1.06);
-  box-shadow: 0 10px 22px -8px hsl(var(--primary-glow) / 0.65);
+  background: hsl(var(--primary-hover));
 }
 .primary:active:not(:disabled) {
-  transform: translateY(0) scale(0.98);
+  transform: scale(0.985);
 }
 .primary:focus-visible {
   outline: 2px solid hsl(var(--ring));
-  outline-offset: 3px;
+  outline-offset: 2px;
 }
 .primary:disabled {
-  opacity: 0.7;
-  cursor: default;
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 .spinner {
   display: none;
@@ -253,29 +245,11 @@ input.code {
 }
 
 .step {
-  animation: fade var(--motion-base) ease-out both;
+  animation: fade-in var(--motion-base) ease-out both;
 }
 
-@keyframes rise {
-  from {
-    opacity: 0;
-    transform: translateY(8px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-@keyframes fade {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
-}
 @media (prefers-reduced-motion: reduce) {
-  .primary:hover:not(:disabled) {
+  .primary:active:not(:disabled) {
     transform: none;
   }
   .spinner {

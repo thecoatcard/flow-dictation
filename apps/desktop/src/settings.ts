@@ -40,9 +40,70 @@
     btn.setAttribute('aria-busy', String(v));
   };
 
+  // ---------- theme (system / dark / light / Coatcard palettes) ----------
+  // Palette ids match the :root[data-palette] blocks in theme.css (ported from CoatcardAi).
+  const THEME_KEY = 'flow_dictation_theme';
+  const THEME_PALETTES = {
+    'coatcard-dark': { name: 'Coatcard Dark', type: 'dark' },
+    'coatcard-light': { name: 'Coatcard Light', type: 'light' },
+    'dark-modern-like': { name: 'Dark Modern-like', type: 'dark' },
+    'solarized-dark-like': { name: 'Solarized Dark-like', type: 'dark' },
+    'monokai-like': { name: 'Monokai-like', type: 'dark' },
+    'high-contrast': { name: 'High Contrast', type: 'hc' },
+  } as const;
+  type PaletteId = keyof typeof THEME_PALETTES;
+  const THEME_MODES = ['system', 'dark', 'light', ...(Object.keys(THEME_PALETTES) as PaletteId[])] as const;
+  type ThemeMode = (typeof THEME_MODES)[number];
+  const THEME_ICON_BASE =
+    '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">';
+  const THEME_ICONS: Record<'dark' | 'light' | 'system' | 'palette', string> = {
+    dark: `${THEME_ICON_BASE}<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>`,
+    light: `${THEME_ICON_BASE}<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>`,
+    system: `${THEME_ICON_BASE}<rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8m-4-4v4"/></svg>`,
+    palette: `${THEME_ICON_BASE}<circle cx="13.5" cy="6.5" r="1"/><circle cx="17.5" cy="10.5" r="1"/><circle cx="8.5" cy="7.5" r="1"/><circle cx="6.5" cy="12.5" r="1"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.93 0 1.5-.75 1.5-1.5 0-.4-.15-.74-.39-1.01-.23-.26-.38-.61-.38-.99 0-.83.67-1.5 1.5-1.5H16c3.31 0 6-2.69 6-6 0-4.96-4.48-9-10-9z"/></svg>`,
+  };
+  const themeSelect = document.getElementById('flow-theme-select') as HTMLSelectElement | null;
+  const applyTheme = (mode: string) => {
+    const safe: ThemeMode = (THEME_MODES as readonly string[]).includes(mode)
+      ? (mode as ThemeMode)
+      : 'system';
+    const palette = safe in THEME_PALETTES ? THEME_PALETTES[safe as PaletteId] : undefined;
+    const root = document.documentElement;
+    root.classList.remove('theme-dark', 'theme-light');
+    delete root.dataset.palette;
+    if (palette) {
+      root.dataset.palette = safe;
+      root.classList.add(palette.type === 'light' ? 'theme-light' : 'theme-dark');
+    } else if (safe === 'dark') root.classList.add('theme-dark');
+    else if (safe === 'light') root.classList.add('theme-light');
+    const btn = document.getElementById('flow-theme-btn');
+    if (btn) {
+      const label = palette ? palette.name : safe.charAt(0).toUpperCase() + safe.slice(1);
+      btn.title = `Theme: ${label}`;
+      btn.setAttribute('aria-label', `Theme: ${label}. Switch theme`);
+      btn.innerHTML = THEME_ICONS[palette ? 'palette' : (safe as 'dark' | 'light' | 'system')];
+    }
+    if (themeSelect) themeSelect.value = safe;
+    try {
+      localStorage.setItem(THEME_KEY, safe);
+    } catch {
+      /* ignore storage failures */
+    }
+  };
+  document.getElementById('flow-theme-btn')?.addEventListener('click', () => {
+    const cur = (localStorage.getItem(THEME_KEY) || 'system') as ThemeMode;
+    applyTheme(THEME_MODES[(THEME_MODES.indexOf(cur) + 1) % THEME_MODES.length]!);
+  });
+  themeSelect?.addEventListener('change', () => applyTheme(themeSelect.value));
+  try {
+    applyTheme(localStorage.getItem(THEME_KEY) || 'system');
+  } catch {
+    applyTheme('system');
+  }
+
   // ---------- navigation ----------
   const nav = $('nav');
-  const navButtons = Array.from(nav.querySelectorAll<HTMLButtonElement>('button'));
+  const navButtons = Array.from(nav.querySelectorAll<HTMLButtonElement>('button[data-page]'));
   const indicator = nav.querySelector<HTMLElement>('.nav-ind')!;
   const pageHooks: Record<string, () => void> = {};
 
@@ -423,7 +484,7 @@
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.clearRect(0, 0, w, h);
     const css = getComputedStyle(document.documentElement);
-    g.fillStyle = css.getPropertyValue(recording ? '--rec' : '--accent').trim();
+    g.fillStyle = css.getPropertyValue(recording ? '--rec' : '--brand').trim() || '#3b82f6';
     const step = w / BARS;
     const slide = reducedMotion.matches ? 0 : Math.min(1, (performance.now() - lastPush) / 100); // glide between 100 ms samples
     for (let i = 0; i < BARS; i++) {
@@ -452,15 +513,31 @@
   on('rec', 'click', () => {
     const btn = $('rec');
     const scope = $('scope');
+    const durEl = document.getElementById('recdur');
     $('recresult').replaceChildren();
     btn.textContent = 'Listening…';
     (btn as HTMLButtonElement).disabled = true;
+    scope.classList.remove('processing');
     scope.classList.add('live');
     recording = true;
+    const startedAt = performance.now();
+    const tickTimer = setInterval(() => {
+      const sec = Math.min(5, (performance.now() - startedAt) / 1000);
+      if (durEl) durEl.textContent = `${sec.toFixed(1)}s / 5.0s`;
+      if (sec >= 5) {
+        clearInterval(tickTimer);
+        recording = false;
+        scope.classList.remove('live');
+        scope.classList.add('processing');
+        btn.textContent = 'Transcribing…';
+      }
+    }, 100);
     kick();
     void api.recordDebug(5).then((r) => {
+      clearInterval(tickTimer);
       recording = false;
-      scope.classList.remove('live');
+      scope.classList.remove('live', 'processing');
+      if (durEl) durEl.textContent = '0.0s / 5.0s';
       (btn as HTMLButtonElement).disabled = false;
       btn.textContent = 'Check again';
       const box = document.createElement('div');
@@ -470,11 +547,26 @@
       } else if (!r.text) {
         box.textContent = 'No speech heard. Check that the right microphone is selected.';
       } else {
-        box.textContent = r.text;
+        const textNode = document.createElement('div');
+        textNode.textContent = r.text;
+        box.append(textNode);
         void api.set({ micChecked: true }).then(apply);
+        const foot = document.createElement('div');
+        foot.className = 'result-foot';
         const small = document.createElement('small');
         small.textContent = `Transcribed in ${r.finalizeMs} ms${r.timedOut ? ' (partial text: the final one was late)' : ''}`;
-        box.append(small);
+        const copyBtn = document.createElement('button');
+        copyBtn.type = 'button';
+        copyBtn.className = 'btn quiet';
+        copyBtn.textContent = 'Copy';
+        copyBtn.addEventListener('click', () => {
+          void navigator.clipboard
+            ?.writeText(r.text ?? '')
+            .then(() => toast('Transcript copied'))
+            .catch(() => toast('Could not copy transcript.', 'err'));
+        });
+        foot.append(small, copyBtn);
+        box.append(foot);
       }
       $('recresult').replaceChildren(box);
     });
