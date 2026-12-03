@@ -191,6 +191,8 @@ class SignInActivity : Activity() {
         if (Build.VERSION.SDK_INT >= 30) {
             val mask = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
                 android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+            // Reading decorView first installs the decor; insetsController is null-unsafe before that (crashed on Android 13).
+            window.decorView
             window.insetsController?.setSystemBarsAppearance(if (night) 0 else mask, mask)
         } else {
             @Suppress("DEPRECATION")
