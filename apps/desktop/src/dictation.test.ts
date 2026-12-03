@@ -55,6 +55,47 @@ describe('Dictation', () => {
     expect(overlays.map((o) => o.state)).toEqual(['listening', 'processing', 'done']);
   });
 
+  it('sends the cleanup instruction with the end of the audio and passes the gateway text on', async () => {
+    let finishArg: unknown;
+    let processed: unknown;
+    const { d } = setup({
+      cleanupSystem: () => 'SYS',
+      newStt: () => ({
+        pushAudio: () => undefined,
+        finish: async (o) => {
+          finishArg = o;
+          return {
+            text: 'um hello', finalizeMs: 1, audioSeconds: 0, timedOut: false,
+            cleaned: { source: 'um hello', text: 'Hello.' },
+          };
+        },
+      }),
+      process: async (_t, _a, _w, serverCleaned): Promise<PipelineResult> => {
+        processed = serverCleaned;
+        return { kind: 'insert', text: 'Hello.' };
+      },
+    });
+    await d.keyDown();
+    await d.keyUp();
+    expect(finishArg).toEqual({ cleanup: { system: 'SYS' } });
+    expect(processed).toEqual({ source: 'um hello', text: 'Hello.', system: 'SYS' });
+  });
+
+  it('warms the clipboard read when the key is released for a dictation', async () => {
+    let prepared = 0;
+    const { d } = setup({
+      inserter: {
+        insert: async () => undefined,
+        undoLast: async () => undefined,
+        press: async () => undefined,
+        prepare: () => void prepared++,
+      },
+    });
+    await d.keyDown();
+    await d.keyUp();
+    expect(prepared).toBe(1);
+  });
+
   it('hands the rich version to the inserter together with the plain text', async () => {
     const pasted: Array<[string, string | undefined]> = [];
     const { d } = setup({

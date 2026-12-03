@@ -40,6 +40,7 @@ import {
   snoozeReminder,
   learnTerms,
   processTranscript,
+  cleanupSystemFor,
   rememberApp,
   SttSession,
   type AppSettings,
@@ -350,11 +351,14 @@ function createDictation(
     speak: (text) => speak(text),
     lastSaved: () => history.list()[0]?.text,
     activeTitle: async () => (store.get().app.useWindowContext ? activeWindowTitle() : undefined),
-    process: (transcript, appId, title) =>
+    cleanupSystem: (appId, title) => cleanupSystemFor(store.get(), appId, { app: appId, title }),
+    process: (transcript, appId, title, serverCleaned) =>
       processTranscript(transcript, {
         config: store.get(),
         appId,
         context: { app: appId, title },
+        serverCleaned,
+        onGatewayUsage: (u) => usage.add(u),
         client: makeCleanupClient(svc, 'dictation_cleanup', (u) => usage.add(u)),
         isWarming: warmer.isWarming,
         onError: (e) => debugLog('cleanup-error', { kind: classifyError(e) }),
@@ -698,6 +702,8 @@ if (!app.requestSingleInstanceLock()) {
       done: (id) => svc.memory.set(clearReminder(svc.memory.get(), id, new Date())),
       snooze: (id) => svc.memory.set(snoozeReminder(svc.memory.get(), id, new Date(), 10)),
     });
+    // Load the answer card while the app is idle, so the first answer shows at once.
+    setTimeout(() => answers.warm(), 2000).unref();
     const dictation = createDictation(svc, overlay, answers);
     svc.memory.onChange(() => {
       watcher.check();

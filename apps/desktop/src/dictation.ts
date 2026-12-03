@@ -1,5 +1,12 @@
 import { SpeechMeter } from './speech-gate';
-import { detectAsk, type Command, type PipelineResult, type SttResult, type UsageTotals } from '@flow/core';
+import {
+  detectAsk,
+  type Command,
+  type GatewayCleaned,
+  type PipelineResult,
+  type SttResult,
+  type UsageTotals,
+} from '@flow/core';
 
 /** The longest selection sent as a question; the rest is cut. */
 const MAX_ASK_SELECTION = 4000;
@@ -30,9 +37,22 @@ export type OverlayStatus =
 
 export interface DictationDeps {
   mic: { start(onChunk: (c: Uint8Array) => void): Promise<void>; stop(): Promise<void> };
-  newStt(): { pushAudio(c: Uint8Array): void; finish(): Promise<SttResult> };
-  /** Cleanup + snippets/commands. Must not throw; falls back to raw text itself. */
-  process(transcript: string, appId?: string, windowTitle?: string): Promise<PipelineResult>;
+  newStt(): {
+    pushAudio(c: Uint8Array): void;
+    finish(options?: { cleanup?: { system: string } }): Promise<SttResult>;
+  };
+  /**
+   * Cleanup + snippets/commands. Must not throw; falls back to raw text itself.
+   * `serverCleaned` is text the gateway already cleaned while it transcribed, with the instruction it used.
+   */
+  process(
+    transcript: string,
+    appId?: string,
+    windowTitle?: string,
+    serverCleaned?: GatewayCleaned & { system: string },
+  ): Promise<PipelineResult>;
+  /** The cleanup instruction for this app, sent with the end of the audio so the gateway cleans as it transcribes. Null when cleanup is off. */
+  cleanupSystem?(appId?: string, windowTitle?: string): Promise<string | null> | string | null;
   /** Id of the focused app, for tone selection. Called at key-down, while the user's app still has focus. */
   activeApp?(): Promise<string | undefined>;
   /** Title of the focused window, read at key-down like activeApp. */
@@ -44,6 +64,8 @@ export interface DictationDeps {
     press(key: KeyAction): Promise<void>;
     /** The selected text in the focused app, or ''. */
     copySelection?(maxWaitMs?: number): Promise<string>;
+    /** Reads the clipboard ahead of the paste, so the paste does not wait for it. */
+    prepare?(): void;
   };
   /** Command Mode: rewrites `selection` following the spoken `instruction`; null leaves it alone. */
   command?(selection: string, instruction: string, app?: string): Promise<string | null>;
@@ -150,6 +172,7 @@ export class Dictation {
       if (selection) return this.askAbout(selection);
     }
     this.state = 'transcribing';
+    if (this.kind === 'dictate') this.d.inserter.prepare?.();
     this.d.overlay(
       this.kind === 'command'
         ? { state: 'processing', message: 'Editing…' }
@@ -169,9 +192,23 @@ export class Dictation {
       this.d.media?.end();
       if (this.cued) this.d.cue?.('stop');
       this.cued = false;
-      const r = await stt!.finish();
+      // The cleanup instruction goes with the end of the audio, so the gateway cleans the transcript as it finishes.
+      let system: string | null = null;
+      if (this.kind === 'dictate') {
+        try {
+          system = (await this.d.cleanupSystem?.(await this.app, await this.title)) ?? null;
+        } catch {
+          system = null;
+        }
+      }
+      const r = await stt!.finish(system ? { cleanup: { system } } : {});
       this.d.recordUsage?.({ audioSeconds: r.audioSeconds, dictations: 1 });
-      this.d.log('stt', { ms: this.d.now() - t0, finalizeMs: r.finalizeMs, timedOut: r.timedOut });
+      this.d.log('stt', {
+        ms: this.d.now() - t0,
+        finalizeMs: r.finalizeMs,
+        timedOut: r.timedOut,
+        ...(r.cleanedMs !== undefined && { cleanedMs: r.cleanedMs }),
+      });
       if (this.meter.rejects(r.text)) {
         // Noise or silence: whatever the model wrote is a hallucination.
         this.d.log('gate', { peak: Math.round(this.meter.peak * 1000), voiced: this.meter.voiced });
@@ -187,7 +224,12 @@ export class Dictation {
       this.state = 'cleaning';
       const t1 = this.d.now();
       const appId = await this.app;
-      const result = await this.d.process(r.text, appId, await this.title);
+      const result = await this.d.process(
+        r.text,
+        appId,
+        await this.title,
+        r.cleaned && system ? { ...r.cleaned, system } : undefined,
+      );
       this.d.log('cleanup', { ms: this.d.now() - t1 });
 
       if (result.kind === 'command') {

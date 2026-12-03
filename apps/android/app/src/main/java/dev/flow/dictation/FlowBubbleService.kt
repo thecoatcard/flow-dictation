@@ -558,9 +558,9 @@ class FlowBubbleService : Service() {
      * The final text. If the live connection dropped while the user was speaking, the whole recording is replayed on a
      * fresh session so nothing that was said is lost.
      */
-    private suspend fun transcribe(first: GeminiLiveTranscriber?, credentials: GatewayCredentials): String {
+    private suspend fun transcribe(first: GeminiLiveTranscriber?, credentials: GatewayCredentials, cleanupSystem: String?): String {
         if (first != null && first.isHealthy() && readyForAudio) {
-            try { return first.finish() } catch (_: java.io.IOException) { /* replay below */ }
+            try { return first.finish(cleanupSystem) } catch (_: java.io.IOException) { /* replay below */ }
         }
         first?.close()
         var lastError: Exception? = null
@@ -571,7 +571,7 @@ class FlowBubbleService : Service() {
                 fresh.connect()
                 synchronized(audioLock) { sentUpTo = 0; readyForAudio = false }
                 flushRecording(fresh)
-                return fresh.finish()
+                return fresh.finish(cleanupSystem)
             } catch (error: CancellationException) {
                 fresh.close()
                 throw error
@@ -604,8 +604,11 @@ class FlowBubbleService : Service() {
                 if (live == null || state != State.PROCESSING) return@launch
                 val streamCredentials = settings.gatewayCredentials()
                 if (streamCredentials == null) { requireSignIn(); return@launch }
-                val transcript = transcribe(live, streamCredentials)
+                // The cleanup instruction goes with the end of the audio, so the gateway cleans the transcript as it finishes.
+                val preferences = if (noField) null else settings.snapshot(destination?.packageName)
+                val transcript = transcribe(live, streamCredentials, preferences?.let(DictationPipeline::cleanupSystemFor))
                 live = session
+                val serverCleaned = live?.cleaned
                 if (transcript.isBlank()) { showStatus("No speech heard"); return@launch }
                 settings.recordUsage(audioBytes.get() / 32_000.0) // 16 kHz, 16-bit mono
                 // The mic never heard anything speech-like, so whatever the model wrote is made up from noise.
@@ -651,7 +654,7 @@ class FlowBubbleService : Service() {
                     return@launch
                 }
                 val result = if (noField) DictationPipeline.routeAskOnly(transcript)
-                    else DictationPipeline.process(transcript, settings.snapshot(destination?.packageName), credentials)
+                    else DictationPipeline.process(transcript, preferences ?: settings.snapshot(destination?.packageName), credentials, serverCleaned)
                 when (result) {
                     is DictationResult.Insert -> {
                         lastText = result.text

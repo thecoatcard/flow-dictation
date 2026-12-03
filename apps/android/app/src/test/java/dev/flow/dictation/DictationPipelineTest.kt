@@ -17,6 +17,27 @@ class DictationPipelineTest {
         installationId = "install-test-1",
     )
 
+    @Test fun usesTheGatewayCleanedTextWhenItIsForExactlyThisText() = runBlocking {
+        val prefs = preferences(CleanupLevel.LIGHT)
+        val spoken = "um so we should ship the build on friday afternoon"
+        val result = DictationPipeline.process(
+            spoken, prefs, unusedCredentials, LiveCleaned(spoken, "So we should ship the build on Friday afternoon.")
+        )
+        assertEquals(DictationResult.Insert("So we should ship the build on Friday afternoon."), result)
+        assertEquals(null, DictationPipeline.fromGateway(spoken, LiveCleaned("different words", "Other.")))
+        assertEquals(null, DictationPipeline.fromGateway(spoken, LiveCleaned(spoken, null)))
+        assertEquals("Done.", DictationPipeline.fromGateway(" $spoken ", LiveCleaned(spoken, "Done.")))
+    }
+
+    @Test fun buildsTheCleanupInstructionOnlyWhenCleanupIsOn() {
+        assertEquals(null, DictationPipeline.cleanupSystemFor(preferences(CleanupLevel.NONE)))
+        assertTrue(DictationPipeline.cleanupSystemFor(preferences(CleanupLevel.LIGHT))!!.isNotBlank())
+        assertEquals(
+            DictationPipeline.prompt(preferences(CleanupLevel.LIGHT)),
+            DictationPipeline.cleanupSystemFor(preferences(CleanupLevel.LIGHT))
+        )
+    }
+
     @Test fun noneKeepsRawWordsAndExpandsDeterministicCommands() = runBlocking {
         val input = "um send it to my email new line thanks"
         assertEquals(

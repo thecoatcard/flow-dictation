@@ -17,7 +17,11 @@ export interface LiveSessionLike {
   sendRealtimeInput(p: {
     audio?: { data: string; mimeType: string };
     audioStreamEnd?: boolean;
+    /** Sent with the end of the audio: the gateway then cleans the final transcript itself. */
+    cleanup?: { system: string };
   }): void;
+  /** True once the gateway has said it can clean the transcript itself. */
+  readonly supportsCleanup?: boolean;
   close(): void;
 }
 
@@ -37,7 +41,22 @@ export interface SttResult {
   audioSeconds: number;
   /** True when we gave up waiting for the server and used the best text so far. */
   timedOut: boolean;
+  /** The gateway's cleaned version of the text, when it was asked to clean and finished in time. */
+  cleaned?: GatewayCleaned;
+  /** How long after the audio ended the cleaned text arrived. */
+  cleanedMs?: number;
 }
+
+export interface GatewayCleaned {
+  /** The transcript the gateway cleaned. The result is used only when this matches the final text. */
+  source: string;
+  /** The cleaned text, or null when the gateway could not produce it. */
+  text: string | null;
+  usage?: { inputTokens: number; outputTokens: number };
+}
+
+/** How long to wait for the gateway's cleaned text once it has said it started. Past this the caller cleans it itself. */
+export const CLEANED_WAIT_MS = 3000;
 
 export class SttError extends Error {}
 
@@ -62,6 +81,8 @@ export interface SttOptions {
   quietMs?: number;
   /** Same, when nothing has been transcribed at all (silence), so "no speech" answers quickly. */
   emptyMs?: number;
+  /** Longest wait for the gateway's cleaned text after it said it started. */
+  cleanedWaitMs?: number;
 }
 
 /**
@@ -80,6 +101,10 @@ export class SttSession {
   private bytes = 0;
   private lastActivity = 0;
   private done: (() => void) | null = null;
+  private cleanupStarted = false;
+  private cleaned: GatewayCleaned | null = null;
+  /** Wakes the wait for cleaned text. Set only while waiting. */
+  private wake: (() => void) | null = null;
 
   constructor(
     private readonly connect: LiveConnect,
@@ -94,6 +119,11 @@ export class SttSession {
       onmessage: (m) => {
         const c = m.serverContent;
         if (!c) return;
+        if (c.cleanupStarted) this.cleanupStarted = true;
+        if (c.cleaned) {
+          this.cleaned = c.cleaned as GatewayCleaned;
+          this.wake?.();
+        }
         if (c.inputTranscription?.text) {
           const t = c.inputTranscription.text;
           // Chunks normally append; some modes send the cumulative transcript instead.
@@ -108,11 +138,13 @@ export class SttSession {
       onerror: (e) => {
         this.error = e;
         this.done?.();
+        this.wake?.();
       },
       onclose: (e) => {
         this.closed = true;
         this.closeInfo = describe(e);
         this.done?.();
+        this.wake?.();
       },
     };
   }
@@ -154,13 +186,17 @@ export class SttSession {
     return (f + i).trim();
   }
 
-  async finish(): Promise<SttResult> {
+  async finish(options: { cleanup?: { system: string } } = {}): Promise<SttResult> {
+    const cleanup = options.cleanup;
     await this.connecting; // throws SttError if never connected
     const start = Date.now();
     let timedOut = false;
     if (!this.closed && !this.error) {
       const waited = new Promise<void>((res) => (this.done = res));
-      this.session?.sendRealtimeInput({ audioStreamEnd: true });
+      this.session?.sendRealtimeInput({
+        audioStreamEnd: true,
+        ...(cleanup && this.session.supportsCleanup ? { cleanup } : {}),
+      });
       const timer = new Promise<'timeout'>((res) =>
         setTimeout(() => res('timeout'), this.opts.finalizeTimeoutMs ?? 3000),
       );
@@ -181,11 +217,24 @@ export class SttSession {
         clearInterval(poll);
       }
     }
-    const result = {
+    // The gateway cleans the transcript while we wait here, instead of the caller sending it back in a second request.
+    const waitStart = Date.now();
+    if (cleanup && this.cleanupStarted && !this.cleaned && !this.closed && !this.error) {
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, this.opts.cleanedWaitMs ?? CLEANED_WAIT_MS);
+        this.wake = () => {
+          clearTimeout(timer);
+          resolve();
+        };
+      });
+      this.wake = null;
+    }
+    const result: SttResult = {
       text: this.text,
       finalizeMs: Date.now() - start,
       timedOut,
       audioSeconds: this.bytes / 32000, // 16 kHz * 2 bytes
+      ...(this.cleaned ? { cleaned: this.cleaned, cleanedMs: Date.now() - waitStart } : {}),
     };
     this.session?.close();
     if (!result.text && this.error)

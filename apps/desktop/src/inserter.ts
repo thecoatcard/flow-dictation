@@ -7,6 +7,8 @@ const MOD = process.platform === 'darwin' ? UiohookKey.Meta : UiohookKey.Ctrl;
 const RESTORE_DELAY_MS = 250;
 /** "Delete that" only undoes an insertion this recent; older ones are probably not the last edit. */
 const UNDO_WINDOW_MS = 60_000;
+/** A clipboard snapshot taken ahead of the paste is used only if it is this fresh. */
+const PREPARED_MAX_AGE_MS = 15_000;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -46,9 +48,28 @@ export class Inserter {
   /** The user's real clipboard, waiting to be put back after the last paste. */
   private pending: { saved: ClipboardSnapshot; timer: NodeJS.Timeout } | null = null;
 
+  /** A clipboard snapshot taken while the model is still working, so the paste does not wait for it. */
+  private prepared: { saved: ClipboardSnapshot; at: number } | null = null;
+
+  /** Takes the snapshot early. A failure just means insert() takes it later. */
+  prepare(): void {
+    if (this.pending) return;
+    try {
+      this.prepared = { saved: snapshot(), at: Date.now() };
+    } catch {
+      this.prepared = null;
+    }
+  }
+
+  private takeSnapshot(): ClipboardSnapshot {
+    const prepared = this.prepared;
+    this.prepared = null;
+    return prepared && Date.now() - prepared.at <= PREPARED_MAX_AGE_MS ? prepared.saved : snapshot();
+  }
+
   async insert(text: string, html?: string): Promise<void> {
     // A restore still waiting from the previous insert holds the user's real clipboard; keep that one.
-    const saved = this.pending?.saved ?? snapshot();
+    const saved = this.pending?.saved ?? this.takeSnapshot();
     if (this.pending) clearTimeout(this.pending.timer);
     this.pending = null;
     // Rich-text apps (Word, Outlook, Gmail, Slack, Teams, Notion) take the HTML; everything else takes the text.

@@ -3,6 +3,7 @@ import { repairSentenceBoundary, resolveTimeBacktrack } from './backtrack';
 import { type FlowConfig, resolveTone } from './config';
 import { classifyError, friendlyMessage } from './errors';
 import { isClearAlready } from './fastpath';
+import type { GatewayCleaned } from './stt';
 import { escapeHtml, hasMarkup, markdownToHtml, markdownToPlain } from './format';
 import { guardOutput, stripNoiseTags } from './guard';
 import {
@@ -37,6 +38,13 @@ export interface PipelineOptions {
   retryDelayMs?: number;
   /** Called when cleanup failed and the raw text was used instead. */
   onError?: (e: unknown) => void;
+  /**
+   * Text the gateway already cleaned while it transcribed, with the instruction it was given.
+   * It is used only when the text and the instruction match this request exactly.
+   */
+  serverCleaned?: GatewayCleaned & { system: string };
+  /** Called with the gateway's token counts when its cleaned text was used. */
+  onGatewayUsage?: (u: { inputTokens: number; outputTokens: number }) => void;
 }
 
 const DEVANAGARI = /[ऀ-ॿ]/;
@@ -53,7 +61,34 @@ export function cleanupTimeoutMs(text: string, translating = false): number {
 /** Longest first-request budget while the backend may still be cold starting. */
 const WARMING_BUDGET_MS = 25_000;
 
+/**
+ * The instruction the cleanup model gets, or null when cleanup is off. Shared by the gateway-side cleanup
+ * (sent with the end of the audio) and the fallback request, so both give the same result.
+ */
+export function cleanupSystemFor(config: FlowConfig, appId?: string, context?: PromptContext): string | null {
+  const effective: FlowConfig =
+    config.cleanupLevel === 'none' && config.outputLanguage ? { ...config, cleanupLevel: 'light' } : config;
+  if (effective.cleanupLevel === 'none') return null;
+  return buildSystemPrompt(effective, resolveTone(effective, appId), context);
+}
+
 async function cleanOne(text: string, system: string, o: PipelineOptions): Promise<string> {
+  // The gateway may already have cleaned this exact text with this exact instruction while it transcribed.
+  const fromGateway = o.serverCleaned;
+  if (
+    fromGateway &&
+    typeof fromGateway.text === 'string' &&
+    fromGateway.system === system &&
+    fromGateway.source.trim() === text.trim()
+  ) {
+    try {
+      const guarded = guardOutput(text, fromGateway.text);
+      if (fromGateway.usage) o.onGatewayUsage?.(fromGateway.usage);
+      return guarded;
+    } catch {
+      // The output failed the checks: fall through to a normal request.
+    }
+  }
   const base = o.timeoutMs ?? cleanupTimeoutMs(text, !!o.config.outputLanguage);
   const budget = () => (o.isWarming?.() ? Math.max(base, WARMING_BUDGET_MS) : base);
   // One retry for transient failures, with a fresh budget after a short pause; key and quota errors would only repeat.

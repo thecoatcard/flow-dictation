@@ -231,6 +231,11 @@ export class AnswerWindow {
     }
   }
 
+  /** Builds the hidden window ahead of time, so the first answer does not wait for it to load. */
+  warm(): void {
+    if (!this.win || this.win.isDestroyed()) this.create();
+  }
+
   private send(payload: Record<string, unknown>): void {
     const win = this.win && !this.win.isDestroyed() ? this.win : this.create();
     if (!this.moved) this.placeCard();

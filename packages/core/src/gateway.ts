@@ -558,7 +558,12 @@ export function createGatewayLiveConnect(
 
     let closedByClient = false;
 
+    // Set when the gateway says in `ready` that it can clean the final transcript itself.
+    let cleanupSupported = false;
     const adapter: LiveSessionLike = {
+      get supportsCleanup() {
+        return cleanupSupported;
+      },
       sendRealtimeInput(p) {
         if (ws.readyState !== WS_OPEN) return;
         if (p.audio?.data) {
@@ -566,7 +571,8 @@ export function createGatewayLiveConnect(
           ws.send(new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength));
         }
         if (p.audioStreamEnd) {
-          ws.send(JSON.stringify({ type: 'audio_end' }));
+          const system = cleanupSupported ? p.cleanup?.system : undefined;
+          ws.send(JSON.stringify({ type: 'audio_end', ...(system ? { cleanup: { system } } : {}) }));
         }
       },
       close() {
@@ -641,8 +647,26 @@ export function createGatewayLiveConnect(
 
         switch (frame.type) {
           case 'ready':
+            cleanupSupported = Array.isArray(frame.features) && frame.features.includes('cleanup');
             finishResolve();
             return;
+          case 'cleanup_started':
+            handlers.onmessage(liveMessage({ cleanupStarted: true }));
+            return;
+          case 'cleaned': {
+            if (typeof frame.source !== 'string') return;
+            const usage = extractUsage(frame.usage);
+            handlers.onmessage(
+              liveMessage({
+                cleaned: {
+                  source: frame.source,
+                  text: typeof frame.text === 'string' ? frame.text : null,
+                  ...(usage ? { usage } : {}),
+                },
+              }),
+            );
+            return;
+          }
           case 'transcript': {
             if (frame.role !== 'input' || typeof frame.text !== 'string') return;
             if (frame.final) {

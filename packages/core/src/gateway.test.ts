@@ -432,6 +432,42 @@ describe('createGatewayLiveConnect', () => {
     await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
   });
 
+  it('asks the gateway to clean the transcript and returns its text when it says it can', async () => {
+    const sockets: FakeWebSocket[] = [];
+    const fetchMock = vi.fn(async () =>
+      jsonResponse(
+        { session_id: 'sess-c', ticket: 't', connect_path: '/v1/ai/live/connect', subprotocol: 'aimagic-live.v1', limits: {} },
+        201,
+      ),
+    );
+    const connect = createGatewayLiveConnect({
+      baseUrl: GATEWAY_BASE,
+      installationId: INSTALL_ID,
+      getAccessToken: () => TOKEN,
+      fetch: fetchMock as unknown as typeof fetch,
+      newIdempotencyKey: () => 'idem-c',
+      createWebSocket: (url, protocols) => {
+        const ws = new FakeWebSocket(url, protocols);
+        sockets.push(ws);
+        queueMicrotask(() => {
+          ws.emitOpen();
+          ws.emitJson({ type: 'ready', session_id: 'sess-c', features: ['cleanup'], limits: {} });
+        });
+        return ws;
+      },
+    });
+    const stt = new SttSession(connect, { quietMs: 30 });
+    const finishPromise = stt.finish({ cleanup: { system: 'SYS' } });
+    await new Promise((r) => setTimeout(r, 15));
+    const ws = sockets[0]!;
+    expect(JSON.parse(String(ws.sent[1]))).toEqual({ type: 'audio_end', cleanup: { system: 'SYS' } });
+    ws.emitJson({ type: 'transcript', role: 'input', text: 'um hi', final: true });
+    ws.emitJson({ type: 'cleanup_started' });
+    ws.emitJson({ type: 'cleaned', source: 'um hi', text: 'Hi.', usage: { input_tokens: 4, output_tokens: 2 } });
+    const result = await finishPromise;
+    expect(result.cleaned).toEqual({ source: 'um hi', text: 'Hi.', usage: { inputTokens: 4, outputTokens: 2 } });
+  });
+
   it('sends reauth when server emits auth_expiring', async () => {
     let wsRef: FakeWebSocket | undefined;
     let currentToken = 'token-initial';

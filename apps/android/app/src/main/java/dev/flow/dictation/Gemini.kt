@@ -279,6 +279,12 @@ object GatewayAuthClient {
     }
 }
 
+/** The gateway's cleaned version of [source], or null [text] when it could not produce one. */
+data class LiveCleaned(val source: String, val text: String?)
+
+/** How long to wait for the gateway's cleaned text once it has said it started. Past this the app cleans it itself. */
+private const val CLEANED_WAIT_MS = 3_000L
+
 class GeminiLiveTranscriber(
     private val credentials: GatewayCredentials,
     @Suppress("UNUSED_PARAMETER") private val vocabulary: List<String> = emptyList(),
@@ -297,6 +303,13 @@ class GeminiLiveTranscriber(
     @Volatile private var lastActivity = 0L
     @Volatile private var maxAudioFrameBytes = LiveLimits.DEFAULT_MAX_AUDIO_FRAME_BYTES
     @Volatile private var activeSessionId: String? = null
+    /** The gateway said in `ready` that it can clean the final transcript itself. */
+    @Volatile private var cleanupSupported = false
+    @Volatile private var cleanupStarted = false
+    /** The gateway's cleaned text, when it was asked to clean and finished in time. Read after [finish]. */
+    @Volatile var cleaned: LiveCleaned? = null
+        private set
+    private var cleanedNow = CompletableDeferred<Unit>()
 
     /**
      * Creates a gateway Live session (`POST /v1/ai/live/sessions`) and connects over WebSocket
@@ -305,6 +318,10 @@ class GeminiLiveTranscriber(
     suspend fun connect() {
         ready = CompletableDeferred()
         done = CompletableDeferred()
+        cleanedNow = CompletableDeferred()
+        cleanupSupported = false
+        cleanupStarted = false
+        cleaned = null
         synchronized(lock) { finals.clear(); interim = "" }
         failure = false
         failureMessage = null
@@ -368,6 +385,7 @@ class GeminiLiveTranscriber(
                 failureMessage = detail
                 if (!readyNow.isCompleted) readyNow.completeExceptionally(IOException(detail))
                 if (!doneNow.isCompleted) doneNow.complete(Unit)
+                if (!cleanedNow.isCompleted) cleanedNow.complete(Unit)
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
@@ -387,6 +405,7 @@ class GeminiLiveTranscriber(
                 if (!normal && failureMessage == null) failureMessage = detail
                 if (!readyNow.isCompleted) readyNow.completeExceptionally(IOException(failureMessage ?: detail))
                 if (!doneNow.isCompleted) doneNow.complete(Unit)
+                if (!cleanedNow.isCompleted) cleanedNow.complete(Unit)
             }
         })
 
@@ -467,6 +486,7 @@ class GeminiLiveTranscriber(
                 if (frame.limits.maxAudioFrameBytes > 0) {
                     maxAudioFrameBytes = frame.limits.maxAudioFrameBytes
                 }
+                cleanupSupported = "cleanup" in frame.features
                 if (!readyNow.isCompleted) readyNow.complete(Unit)
             }
             is LiveServerFrame.Transcript -> {
@@ -495,6 +515,11 @@ class GeminiLiveTranscriber(
             }
             LiveServerFrame.TurnComplete -> {
                 if (!doneNow.isCompleted) doneNow.complete(Unit)
+            }
+            LiveServerFrame.CleanupStarted -> cleanupStarted = true
+            is LiveServerFrame.Cleaned -> {
+                cleaned = LiveCleaned(frame.source, frame.text)
+                if (!cleanedNow.isCompleted) cleanedNow.complete(Unit)
             }
             is LiveServerFrame.AuthExpiring -> {
                 val current = activeCredentials
@@ -531,6 +556,7 @@ class GeminiLiveTranscriber(
                     readyNow.completeExceptionally(IOException(failureMessage ?: "Live session closed."))
                 }
                 if (!doneNow.isCompleted) doneNow.complete(Unit)
+                if (!cleanedNow.isCompleted) cleanedNow.complete(Unit)
             }
             is LiveServerFrame.Pong,
             LiveServerFrame.Interrupted,
@@ -557,9 +583,13 @@ class GeminiLiveTranscriber(
         }
     }
 
-    /** Ends the audio and waits for the final text: until turn_complete, or until the text goes quiet. */
-    suspend fun finish(): String {
-        socket?.send(GatewayProtocol.buildAudioEndFrame())
+    /**
+     * Ends the audio and waits for the final text: until turn_complete, or until the text goes quiet.
+     * With [cleanupSystem] the gateway also cleans the transcript as it finishes; the result is in [cleaned].
+     */
+    suspend fun finish(cleanupSystem: String? = null): String {
+        val askForCleanup = !cleanupSystem.isNullOrEmpty() && cleanupSupported
+        socket?.send(GatewayProtocol.buildAudioEndFrame(if (askForCleanup) cleanupSystem else null))
         val start = SystemClock.elapsedRealtime()
         val doneNow = done
         withTimeoutOrNull(FinishPolicy.HARD_CAP_MS) {
@@ -570,8 +600,12 @@ class GeminiLiveTranscriber(
                 delay(40)
             }
         }
+        // The gateway cleans the transcript while we wait here, instead of the caller sending it back in a second request.
+        if (askForCleanup && cleanupStarted && cleaned == null) {
+            withTimeoutOrNull(CLEANED_WAIT_MS) { cleanedNow.await() }
+        }
         val text = synchronized(lock) { (finals.toString() + interim).trim() }
-        Log.i("FlowTiming", "live_finish_ms=${SystemClock.elapsedRealtime() - start}")
+        Log.i("FlowTiming", "live_finish_ms=${SystemClock.elapsedRealtime() - start} cleaned=${cleaned != null}")
         close()
         if (text.isEmpty() && failure) throw IOException(failureMessage ?: "Transcription failed.")
         return text

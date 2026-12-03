@@ -10,6 +10,33 @@ import java.io.File
 
 class GatewayProtocolTest {
 
+    @Test fun audioEndCarriesTheCleanupInstructionOnlyWhenGiven() {
+        assertEquals("""{"type":"audio_end"}""", GatewayProtocol.buildAudioEndFrame())
+        assertEquals("""{"type":"audio_end"}""", GatewayProtocol.buildAudioEndFrame(""))
+        val instruction = "Say \"hi\"\nplease"
+        val frame = SimpleJson.parseObject(GatewayProtocol.buildAudioEndFrame(instruction))!!
+        assertEquals("audio_end", frame["type"])
+        assertEquals(instruction, (frame["cleanup"] as Map<*, *>)["system"])
+    }
+
+    @Test fun readsTheCleanupAbilityAndTheCleanedText() {
+        val ready = GatewayProtocol.parseServerFrame(
+            """{"type":"ready","session_id":"s","limits":{},"features":["cleanup"]}"""
+        ) as LiveServerFrame.Ready
+        assertEquals(setOf("cleanup"), ready.features)
+        val plain = GatewayProtocol.parseServerFrame("""{"type":"ready","session_id":"s","limits":{}}""") as LiveServerFrame.Ready
+        assertTrue(plain.features.isEmpty())
+        assertEquals(LiveServerFrame.CleanupStarted, GatewayProtocol.parseServerFrame("""{"type":"cleanup_started"}"""))
+        assertEquals(
+            LiveServerFrame.Cleaned("um hi", "Hi."),
+            GatewayProtocol.parseServerFrame("""{"type":"cleaned","source":"um hi","text":"Hi."}""")
+        )
+        assertEquals(
+            LiveServerFrame.Cleaned("um hi", null),
+            GatewayProtocol.parseServerFrame("""{"type":"cleaned","source":"um hi","text":null}""")
+        )
+    }
+
     @Test fun editorReadsScopedStateAfterAcceptedRequest() = kotlinx.coroutines.runBlocking {
         val id = java.util.UUID.randomUUID().toString()
         okhttp3.mockwebserver.MockWebServer().use { server ->

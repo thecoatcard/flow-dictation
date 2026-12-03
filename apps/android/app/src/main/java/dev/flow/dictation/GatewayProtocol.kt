@@ -124,11 +124,17 @@ sealed interface LiveServerFrame {
         val expiresAt: String?,
         val authExpiresAt: String?,
         val limits: LiveLimits,
+        /** Extra abilities of this session. "cleanup" means the gateway can clean the final transcript itself. */
+        val features: Set<String> = emptySet(),
     ) : LiveServerFrame
 
     data class Transcript(val role: String, val text: String, val final: Boolean) : LiveServerFrame
     data class Text(val text: String) : LiveServerFrame
     data object TurnComplete : LiveServerFrame
+    /** The gateway began cleaning the final transcript. */
+    data object CleanupStarted : LiveServerFrame
+    /** The gateway's cleaned text for [source], or null when it could not produce one. */
+    data class Cleaned(val source: String, val text: String?) : LiveServerFrame
     data object Interrupted : LiveServerFrame
     data class AuthExpiring(val expiresAt: String?, val graceMs: Long) : LiveServerFrame
     data class AuthExtended(val expiresAt: String?) : LiveServerFrame
@@ -287,7 +293,10 @@ object GatewayProtocol {
     fun buildHelloFrame(sessionId: String, installationId: String): String =
         "{\"type\":\"hello\",\"session_id\":${jsonString(sessionId)},\"installation_id\":${jsonString(installationId)}}"
 
-    fun buildAudioEndFrame(): String = "{\"type\":\"audio_end\"}"
+    /** With [cleanupSystem], the gateway also cleans the final transcript with that instruction as the audio ends. */
+    fun buildAudioEndFrame(cleanupSystem: String? = null): String =
+        if (cleanupSystem.isNullOrEmpty()) "{\"type\":\"audio_end\"}"
+        else "{\"type\":\"audio_end\",\"cleanup\":{\"system\":${jsonString(cleanupSystem)}}}"
 
     fun buildReauthFrame(accessToken: String): String =
         "{\"type\":\"reauth\",\"access_token\":${jsonString(accessToken)}}"
@@ -532,6 +541,7 @@ object GatewayProtocol {
                 expiresAt = obj.string("expires_at"),
                 authExpiresAt = obj.string("auth_expires_at"),
                 limits = parseLimits(obj.obj("limits")),
+                features = obj.list("features").orEmpty().filterIsInstance<String>().toSet(),
             )
             "transcript" -> LiveServerFrame.Transcript(
                 role = obj.string("role").orEmpty(),
@@ -540,6 +550,9 @@ object GatewayProtocol {
             )
             "text" -> LiveServerFrame.Text(text = obj.string("text").orEmpty())
             "turn_complete" -> LiveServerFrame.TurnComplete
+            "cleanup_started" -> LiveServerFrame.CleanupStarted
+            "cleaned" -> obj.string("source")?.let { LiveServerFrame.Cleaned(it, obj.string("text")) }
+                ?: LiveServerFrame.Unknown(type)
             "interrupted" -> LiveServerFrame.Interrupted
             "auth_expiring" -> LiveServerFrame.AuthExpiring(
                 expiresAt = obj.string("expires_at"),

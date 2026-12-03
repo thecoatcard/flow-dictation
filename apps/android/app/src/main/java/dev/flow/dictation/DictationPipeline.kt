@@ -34,7 +34,26 @@ object DictationPipeline {
     private val correctedTime = Regex("\\b($time)\\s*[.!?,;]*\\s*(?:\\bno\\b[\\s,.!?]*)+(?:i\\s+want\\s+(?:it|the\\s+meeting)\\s+(?:for|at|to|off)|make\\s+it)\\s+($time)", RegexOption.IGNORE_CASE)
     private val preface = Regex("^\\s*(sure|certainly|of course|here is|here's|here are|okay,|ok,|as an ai|i can't|i cannot|i'm sorry)\\b", RegexOption.IGNORE_CASE)
 
-    suspend fun process(raw: String, chosen: DictationPreferences, credentials: GatewayCredentials): DictationResult {
+    /**
+     * The instruction the cleanup model gets, or null when cleanup is off. It goes to the gateway with the end of the
+     * audio, so the transcript is cleaned as it finishes. The fallback request uses the same text.
+     */
+    fun cleanupSystemFor(chosen: DictationPreferences): String? {
+        val preferences = if (chosen.level == CleanupLevel.NONE && chosen.outputLanguage.isNotEmpty())
+            chosen.copy(level = CleanupLevel.LIGHT) else chosen
+        return if (preferences.level == CleanupLevel.NONE) null else prompt(preferences)
+    }
+
+    /**
+     * [serverCleaned] is text the gateway already cleaned while it transcribed. It is used only when it is for exactly
+     * this text and this instruction; otherwise the text is sent for cleanup as usual.
+     */
+    suspend fun process(
+        raw: String,
+        chosen: DictationPreferences,
+        credentials: GatewayCredentials,
+        serverCleaned: LiveCleaned? = null,
+    ): DictationResult {
         detectCommand(raw)?.let { return it }
         AskMode.detect(raw)?.let { return DictationResult.Ask(it) }
         // A trailing "press enter" is not dictated text; Enter is pressed after the text is inserted.
@@ -66,7 +85,8 @@ object DictationPipeline {
                 async {
                     // Snippets, and text Auto would leave unchanged, skip the model round trip.
                     if (part is Segment.Text && !FastPath.isClearAlready(part.value, preferences))
-                        Segment.Text(clean(part.value, prompt, editor, preferences.outputLanguage.isNotEmpty(), notice))
+                        Segment.Text(fromGateway(part.value, serverCleaned)
+                            ?: clean(part.value, prompt, editor, preferences.outputLanguage.isNotEmpty(), notice))
                     else part
                 }
             }.awaitAll()
@@ -83,6 +103,13 @@ object DictationPipeline {
     internal fun routeAskOnly(raw: String): DictationResult =
         if (detectCommand(raw) == DictationResult.ReadBack) DictationResult.ReadBack
         else DictationResult.Ask(AskMode.detect(raw) ?: raw.trim())
+
+    /** The gateway's cleaned text for exactly [text], checked like any model output, or null to clean it normally. */
+    internal fun fromGateway(text: String, serverCleaned: LiveCleaned?): String? {
+        val cleaned = serverCleaned?.text ?: return null
+        if (serverCleaned.source.trim() != text.trim()) return null
+        return guardOutput(text, cleaned)
+    }
 
     private val trailingPunctuation = Regex("[.,!?;:\\s]+$")
     private val trailingEnter = Regex("[\\s,.;:!?]*\\bpress enter\\b[\\s.!?,;:]*$", RegexOption.IGNORE_CASE)
