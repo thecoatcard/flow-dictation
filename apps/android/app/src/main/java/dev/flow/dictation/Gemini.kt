@@ -538,6 +538,9 @@ class GeminiLiveTranscriber(
         }
     }
 
+    /** False once the socket has failed or closed, so the caller can replay its recording on a fresh session. */
+    fun isHealthy(): Boolean = socket != null && !failure
+
     /** Sends raw 16-bit mono 16 kHz PCM audio as binary WebSocket frames. */
     fun sendAudio(pcm: ByteArray, length: Int) {
         if (length <= 0) return

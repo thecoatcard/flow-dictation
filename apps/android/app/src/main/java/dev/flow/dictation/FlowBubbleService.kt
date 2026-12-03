@@ -44,14 +44,14 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.sqrt
-import java.util.ArrayDeque
 
 /** Non-focusable floating control; the user's normal keyboard stays selected. */
 class FlowBubbleService : Service() {
     companion object {
+        /** Backlog frame size and spacing: about 160 KB/s, under the gateway's 256 KiB/s and 50 frames/s limits. */
+        const val FLUSH_FRAME_BYTES = 8_000
+        const val FLUSH_GAP_MS = 50L
         const val ACTION_STOP = "dev.flow.dictation.STOP_BUBBLE"
-        /** Audio kept while the live socket is still connecting. A cold backend can take many seconds, so this is generous. */
-        const val MAX_PRE_READY_CHUNKS = 300
         @Volatile var active: FlowBubbleService? = null
             private set
 
@@ -174,6 +174,10 @@ class FlowBubbleService : Service() {
         android.graphics.Rect(at[0], at[1], at[0] + view.width, at[1] + view.height)
     }
     private val audioBytes = java.util.concurrent.atomic.AtomicLong()
+    private val audioLock = Any()
+    private val recording = PcmBuffer()
+    private var sentUpTo = 0
+    @Volatile private var readyForAudio = false
     private var params: WindowManager.LayoutParams? = null
     private var state = State.IDLE
     private var session: GeminiLiveTranscriber? = null
@@ -461,32 +465,30 @@ class FlowBubbleService : Service() {
         audioBytes.set(0)
         meter = SpeechMeter()
         cued = false
+        synchronized(audioLock) { recording.reset(); sentUpTo = 0; readyForAudio = false }
         buzz()
         showStatus("Starting mic…")
-        val live = GeminiLiveTranscriber(
-            credentials,
-            settings.dictionary.map { it.substringBefore('|').trim() },
-            Languages.codes(settings.language),
-        )
+        val live = newTranscriber(credentials)
         val mic = MicRecorder()
-        val audioLock = Any()
-        val pendingAudio = ArrayDeque<ByteArray>()
-        var readyForAudio = false
         session = live
         recorder = mic
         try {
+            // Every chunk is kept, so a dropped connection never loses speech: the recording is replayed on a new session.
             mic.start(scope, { bytes, count ->
                 wave?.level = levelOf(bytes, count)
                 meter.push(bytes, count)
                 audioBytes.addAndGet(count.toLong())
                 synchronized(audioLock) {
-                    if (readyForAudio) live.sendAudio(bytes, count)
-                    else if (pendingAudio.size < MAX_PRE_READY_CHUNKS) pendingAudio.add(bytes.copyOf(count))
+                    recording.write(bytes, 0, count)
+                    if (readyForAudio) {
+                        try { live.sendAudio(bytes, count); sentUpTo = recording.size }
+                        catch (_: java.io.IOException) { readyForAudio = false }
+                    }
                 }
             }) {
                 if (state == State.LISTENING || state == State.CONNECTING) {
                     cancelActive()
-                    showStatus("Microphone or connection lost")
+                    showStatus("Microphone is busy · try again")
                 }
             }
             showStatus(listeningText())
@@ -508,30 +510,78 @@ class FlowBubbleService : Service() {
                     delay(500)
                     live.connect()
                 }
-                synchronized(audioLock) {
-                    while (pendingAudio.isNotEmpty()) {
-                        val bytes = pendingAudio.removeFirst()
-                        live.sendAudio(bytes, bytes.size)
-                    }
-                    readyForAudio = true
-                }
-                if (state == State.CONNECTING) {
-                    state = State.LISTENING
-                    showStatus(listeningText())
-                    limitJob = scope.launch {
-                        delay(240_000)
-                        if (state == State.LISTENING) showStatus("1 minute left")
-                        delay(60_000)
-                        if (state == State.LISTENING) finishDictation()
-                    }
-                }
+                flushRecording(live)
             } catch (_: CancellationException) {
                 live.close()
-            } catch (error: Exception) {
-                cancelActive()
-                showStatus(error.message?.take(48) ?: "Could not start dictation")
+            } catch (_: Exception) {
+                // Keep listening: the recording is replayed on a fresh session when the user finishes.
+                live.close()
+            }
+            if (state == State.CONNECTING) {
+                state = State.LISTENING
+                showStatus(listeningText())
+                limitJob = scope.launch {
+                    delay(240_000)
+                    if (state == State.LISTENING) showStatus("1 minute left")
+                    delay(60_000)
+                    if (state == State.LISTENING) finishDictation()
+                }
             }
         }
+    }
+
+    private fun newTranscriber(credentials: GatewayCredentials) = GeminiLiveTranscriber(
+        credentials,
+        settings.dictionary.map { it.substringBefore('|').trim() },
+        Languages.codes(settings.language),
+    )
+
+    /**
+     * Sends everything recorded so far that the session has not received, then lets new chunks stream straight through.
+     * The gateway closes a live session that gets more than 50 frames or 256 KiB in a second, so the backlog goes out in
+     * 8 KB frames about every 50 ms (roughly five times real time) and never holds the lock while it waits.
+     */
+    private suspend fun flushRecording(live: GeminiLiveTranscriber) {
+        while (true) {
+            val slice = synchronized(audioLock) {
+                val left = recording.size - sentUpTo
+                if (left <= 0) { readyForAudio = true; return }
+                val n = minOf(FLUSH_FRAME_BYTES, left)
+                recording.slice(sentUpTo, n).also { sentUpTo += n }
+            }
+            live.sendAudio(slice, slice.size)
+            delay(FLUSH_GAP_MS)
+        }
+    }
+
+    /**
+     * The final text. If the live connection dropped while the user was speaking, the whole recording is replayed on a
+     * fresh session so nothing that was said is lost.
+     */
+    private suspend fun transcribe(first: GeminiLiveTranscriber?, credentials: GatewayCredentials): String {
+        if (first != null && first.isHealthy() && readyForAudio) {
+            try { return first.finish() } catch (_: java.io.IOException) { /* replay below */ }
+        }
+        first?.close()
+        var lastError: Exception? = null
+        repeat(2) { attempt ->
+            val fresh = newTranscriber(credentials)
+            session = fresh
+            try {
+                fresh.connect()
+                synchronized(audioLock) { sentUpTo = 0; readyForAudio = false }
+                flushRecording(fresh)
+                return fresh.finish()
+            } catch (error: CancellationException) {
+                fresh.close()
+                throw error
+            } catch (error: Exception) {
+                lastError = error
+                fresh.close()
+                if (attempt == 0) delay(400)
+            }
+        }
+        throw java.io.IOException(lastError?.message ?: "Transcription failed.")
     }
 
     private fun finishDictation() {
@@ -552,7 +602,10 @@ class FlowBubbleService : Service() {
                 startJob?.join()
                 live = session
                 if (live == null || state != State.PROCESSING) return@launch
-                val transcript = live?.finish().orEmpty()
+                val streamCredentials = settings.gatewayCredentials()
+                if (streamCredentials == null) { requireSignIn(); return@launch }
+                val transcript = transcribe(live, streamCredentials)
+                live = session
                 if (transcript.isBlank()) { showStatus("No speech heard"); return@launch }
                 settings.recordUsage(audioBytes.get() / 32_000.0) // 16 kHz, 16-bit mono
                 // The mic never heard anything speech-like, so whatever the model wrote is made up from noise.
@@ -644,6 +697,8 @@ class FlowBubbleService : Service() {
                             settings.hindiOutput, credentials,
                         )
                         if (decided == null) {
+                            val why = AskMode.lastFailure?.let { " ($it)" }.orEmpty()
+                            answerCard().show("I could not answer that$why\n\nSay it again in a moment.")
                             showStatus("Could not answer that")
                         } else {
                             val (updated, message) = AskMode.apply(saved, decided, now, { java.util.UUID.randomUUID().toString() })
@@ -813,4 +868,21 @@ class FlowBubbleService : Service() {
     }
 
     private val Int.dp: Int get() = (this * resources.displayMetrics.density).toInt()
+}
+
+/** The recording of one dictation, kept so it can be replayed on a new live session. Guarded by the caller's lock. */
+internal class PcmBuffer {
+    private var data = ByteArray(1 shl 20)
+    var size = 0
+        private set
+
+    fun write(bytes: ByteArray, offset: Int, count: Int) {
+        if (size + count > data.size) data = data.copyOf(maxOf(data.size * 2, size + count))
+        System.arraycopy(bytes, offset, data, size, count)
+        size += count
+    }
+
+    fun slice(from: Int, count: Int): ByteArray = data.copyOfRange(from, from + count)
+
+    fun reset() { size = 0 }
 }

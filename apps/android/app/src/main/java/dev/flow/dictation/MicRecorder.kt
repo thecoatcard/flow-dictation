@@ -6,37 +6,75 @@ import android.media.MediaRecorder
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** 16 kHz mono PCM16, roughly 100 ms per chunk. Tracks are released on stop. */
+/**
+ * 16 kHz mono PCM16, roughly 100 ms per chunk. Tracks are released on stop.
+ * When the system takes the microphone away for a moment (another app, a call, the audio server restarting)
+ * the recorder reopens it by itself a few times before giving up, so a short drop does not end the dictation.
+ */
 class MicRecorder {
-    private var record: AudioRecord? = null
+    companion object {
+        /** Consecutive failed reads or reopen attempts before the dictation is given up. */
+        const val MAX_RECOVERIES = 5
+        private val SOURCES = intArrayOf(MediaRecorder.AudioSource.VOICE_RECOGNITION, MediaRecorder.AudioSource.MIC)
+    }
+
+    @Volatile private var record: AudioRecord? = null
     private var worker: Job? = null
     @Volatile private var running = false
 
+    /** Opens and starts a recorder, trying each audio source in turn. Returns null when none can start. */
     @Suppress("MissingPermission") // FlowBubbleService checks RECORD_AUDIO immediately before start.
+    private fun open(): AudioRecord? {
+        val minimum = AudioRecord.getMinBufferSize(16_000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+        if (minimum <= 0) return null
+        for (source in SOURCES) {
+            val candidate = try {
+                AudioRecord(source, 16_000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(minimum * 2, 6_400))
+            } catch (_: Exception) { continue }
+            if (candidate.state != AudioRecord.STATE_INITIALIZED) { candidate.release(); continue }
+            try {
+                candidate.startRecording()
+                if (candidate.recordingState == AudioRecord.RECORDSTATE_RECORDING) return candidate
+            } catch (_: Exception) { /* try the next source */ }
+            candidate.release()
+        }
+        return null
+    }
+
     fun start(scope: CoroutineScope, onChunk: (ByteArray, Int) -> Unit, onError: () -> Unit) {
         check(record == null) { "Microphone is already active." }
-        val minimum = AudioRecord.getMinBufferSize(16_000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
-        check(minimum > 0) { "16 kHz microphone capture is unavailable." }
-        val recorder = AudioRecord(
-            MediaRecorder.AudioSource.VOICE_RECOGNITION, 16_000,
-            AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT,
-            maxOf(minimum * 2, 6_400)
-        )
-        check(recorder.state == AudioRecord.STATE_INITIALIZED) { "Could not open microphone." }
-        try { recorder.startRecording() }
-        catch (error: Exception) { recorder.release(); throw error }
-        record = recorder
+        val first = checkNotNull(open()) { "Could not open microphone." }
+        record = first
         running = true
         worker = scope.launch(Dispatchers.IO) {
             val chunk = ByteArray(3_200)
+            var current: AudioRecord? = first
+            var failures = 0
             try {
                 while (running) {
-                    val count = recorder.read(chunk, 0, chunk.size)
-                    if (count > 0) onChunk(chunk, count)
-                    else if (count < 0 && running) throw IllegalStateException("Microphone disconnected.")
+                    val live = current
+                    val count = if (live == null) -1 else live.read(chunk, 0, chunk.size)
+                    if (count > 0) {
+                        failures = 0
+                        onChunk(chunk, count)
+                    } else if (count < 0 && running) {
+                        // The microphone was taken away. Reopen it instead of ending the dictation.
+                        if (++failures > MAX_RECOVERIES) throw IllegalStateException("Microphone disconnected.")
+                        if (live != null) { runCatching { live.stop() }; live.release() }
+                        current = null
+                        delay(150L * failures)
+                        if (!running) return@launch
+                        val next = open()
+                        if (next != null && !running) { next.release(); return@launch }
+                        current = next
+                        if (next != null) record = next
+                    } else if (count == 0) {
+                        delay(10)
+                    }
                 }
             } catch (_: Exception) {
                 if (running) scope.launch(Dispatchers.Main) { onError() }

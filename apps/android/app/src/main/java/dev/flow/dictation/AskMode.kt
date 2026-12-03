@@ -30,7 +30,11 @@ class AskContext(
  */
 object AskMode {
     const val MAX_ANSWER_CHARS = 8000
-    private const val TIMEOUT_MS = 15_000L
+    private const val TIMEOUT_MS = 20_000L
+
+    /** Why the last [ask] returned nothing, in words for the user; null after a success. */
+    @Volatile var lastFailure: String? = null
+        private set
 
     // "Ask Flow, what is ..." or "Hey Flow, what is ...": the question is whatever follows.
     private val trigger = Regex("^\\s*(?:ask|hey)\\s+flow\\b[\\s,.:;!?-]*(.+)$", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
@@ -159,6 +163,7 @@ object AskMode {
 
     /** What to do with the question, or null when there was nothing (blank question, failure, timeout, empty reply). */
     suspend fun ask(question: String, ctx: AskContext, hindi: HindiOutput, credentials: GatewayCredentials): AskResult? {
+        lastFailure = null
         if (question.isBlank()) return null
         val editor = GeminiEditor(credentials)
         var attempt = 0
@@ -173,13 +178,13 @@ object AskMode {
                     timeoutMs = TIMEOUT_MS,
                     search = attempt == 0,
                 )
-                return parse(out, ctx.now, ctx.zone)
+                return parse(out, ctx.now, ctx.zone) ?: run { lastFailure = "The answer came back empty."; null }
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
-                val stopRetry = (error as? CleanupFailure)?.let {
-                    it.status == 401 || it.status == 403 || it.status == 409 || it.outcomeUnknown
-                } == true
+                // A timeout is retried without web search; only auth, access, conflict and quota errors are final.
+                val stopRetry = (error as? CleanupFailure)?.let { it.status in setOf(401, 403, 409, 429) } == true
+                lastFailure = error.message
                 if (attempt++ == 1 || stopRetry) return null
             }
         }

@@ -53,7 +53,11 @@ class MainActivity : Activity() {
     private lateinit var accessPermission: Button
     private lateinit var bubbleButton: Button
     private lateinit var accountBody: LinearLayout
-    private lateinit var serverUsageText: TextView
+    private lateinit var homeDash: LinearLayout
+    private lateinit var usageDash: LinearLayout
+    private var dashboard: DashboardData? = null
+    private var dashStatus = "Loading your usage…"
+    private var lastDashLoad = 0L
     private lateinit var apiStatus: TextView
     private lateinit var testProgress: ProgressBar
     private lateinit var gatewayUrl: EditText
@@ -65,12 +69,9 @@ class MainActivity : Activity() {
     private lateinit var alarmStatus: TextView
     private lateinit var updatesSub: TextView
     private lateinit var titleView: TextView
-    private lateinit var menuButton: TextView
-    private lateinit var drawer: LinearLayout
-    private lateinit var scrim: View
-    private var drawerOpen = false
+    private lateinit var backButton: TextView
+    private val navButtons = LinkedHashMap<String, TextView>()
     private lateinit var content: FrameLayout
-    private lateinit var menu: ScrollView
     private val pages = LinkedHashMap<String, Pair<String, ScrollView>>() // id -> title, view
     private var openPage: String? = null
     private var pendingUpdate: UpdateInfo? = null
@@ -81,7 +82,8 @@ class MainActivity : Activity() {
     private companion object {
         const val EXPORT_REQUEST = 41
         const val IMPORT_REQUEST = 42
-        const val DRAWER_DP = 290
+        val TABS = listOf("home", "usage", "history", "settings")
+        val TAB_LABELS = mapOf("home" to "Home", "usage" to "Usage", "history" to "History", "settings" to "Settings")
     }
 
     private val BACKGROUND get() = getColor(R.color.ds_background)
@@ -94,26 +96,28 @@ class MainActivity : Activity() {
         // No session means the sign-in screen is the only screen; nothing below is built or reachable.
         if (!settings.isLoggedIn()) { goToSignIn(); return }
         window.statusBarColor = BACKGROUND
-        window.navigationBarColor = BACKGROUND
+        window.navigationBarColor = getColor(R.color.ds_card)
 
-        menuButton = TextView(this).apply {
-            text = "☰"
-            textSize = 26f
+        backButton = TextView(this).apply {
+            text = "‹"
+            textSize = 32f
             setTextColor(TEXT)
-            setPadding(14.dp, 4.dp, 14.dp, 8.dp)
-            contentDescription = "Menu"
-            setOnClickListener { setDrawer(!drawerOpen) }
+            setPadding(14.dp, 0, 14.dp, 4.dp)
+            contentDescription = "Back"
+            visibility = View.GONE
+            setOnClickListener { goBack() }
         }
         titleView = TextView(this).apply {
             textSize = 24f
             setTextColor(TEXT)
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
             setPadding(6.dp, 0, 0, 0)
         }
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(6.dp, 28.dp, 20.dp, 10.dp)
-            addView(menuButton)
+            setPadding(8.dp, 28.dp, 20.dp, 10.dp)
+            addView(backButton)
             addView(titleView)
         }
         content = FrameLayout(this)
@@ -122,26 +126,13 @@ class MainActivity : Activity() {
             setBackgroundColor(BACKGROUND)
             addView(header, LinearLayout.LayoutParams(-1, -2))
             addView(content, LinearLayout.LayoutParams(-1, 0, 1f))
+            addView(buildNav(), LinearLayout.LayoutParams(-1, -2))
         }
 
         buildPages()
-        buildMenu()
-        pages["home"] = "Flow" to menu
-        scrim = View(this).apply {
-            setBackgroundColor(getColor(R.color.ds_scrim))
-            visibility = View.GONE
-            alpha = 0f
-            setOnClickListener { setDrawer(false) }
-        }
-        drawer = buildDrawer().apply {
-            visibility = View.GONE
-            translationX = -DRAWER_DP.dp.toFloat()
-        }
-        setContentView(FrameLayout(this).apply {
-            addView(main, FrameLayout.LayoutParams(-1, -1))
-            addView(scrim, FrameLayout.LayoutParams(-1, -1))
-            addView(drawer, FrameLayout.LayoutParams(DRAWER_DP.dp, -1))
-        })
+        pages["home"] = "Flow" to homePage()
+        pages["settings"] = "Settings" to settingsPage()
+        setContentView(main)
         val restored = savedInstanceState?.getString("page")
         showPage(if (restored != null && pages.containsKey(restored)) restored else "home")
     }
@@ -153,26 +144,47 @@ class MainActivity : Activity() {
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
-        when {
-            drawerOpen -> setDrawer(false)
-            openPage != null && openPage != "home" -> showPage("home")
-            else -> super.onBackPressed()
-        }
+        if (openPage == "home") super.onBackPressed() else goBack()
     }
 
-    private fun setDrawer(open: Boolean) {
-        drawerOpen = open
-        if (open) { scrim.visibility = View.VISIBLE; drawer.visibility = View.VISIBLE }
-        scrim.animate().alpha(if (open) 1f else 0f).setDuration(180)
-            .withEndAction { if (!drawerOpen) scrim.visibility = View.GONE }.start()
-        drawer.animate().translationX(if (open) 0f else -DRAWER_DP.dp.toFloat()).setDuration(220)
-            .withEndAction { if (!drawerOpen) drawer.visibility = View.GONE }.start()
+    /** A settings sub-page goes back to Settings; a tab goes back to Home. */
+    private fun goBack() = showPage(if (openPage in TABS) "home" else "settings")
+
+    private fun buildNav(): LinearLayout {
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setBackgroundColor(getColor(R.color.ds_card))
+            elevation = 8.dp.toFloat()
+            setPadding(4.dp, 6.dp, 4.dp, 6.dp)
+        }
+        TABS.forEach { id ->
+            val label = TextView(this).apply {
+                text = TAB_LABELS.getValue(id)
+                textSize = 12.5f
+                gravity = Gravity.CENTER
+                setPadding(0, 10.dp, 0, 10.dp)
+                isClickable = true
+                background = RippleDrawable(ColorStateList.valueOf(getColor(R.color.ds_shadow)), null, ColorDrawable(getColor(R.color.ds_card)))
+                setOnClickListener { showPage(id) }
+            }
+            navButtons[id] = label
+            bar.addView(label, LinearLayout.LayoutParams(0, -2, 1f))
+        }
+        return bar
+    }
+
+    private fun paintNav(active: String) = navButtons.forEach { (id, view) ->
+        val on = id == active
+        view.setTextColor(getColor(if (on) R.color.ds_primary else R.color.ds_muted_foreground))
+        view.typeface = if (on) android.graphics.Typeface.DEFAULT_BOLD else android.graphics.Typeface.DEFAULT
     }
 
     private fun showPage(id: String) {
         val (title, view) = pages.getValue(id)
         openPage = id
         titleView.text = title
+        backButton.visibility = if (id in TABS) View.GONE else View.VISIBLE
+        paintNav(if (id in TABS) id else "settings")
         content.removeAllViews()
         view.animate().cancel()
         view.alpha = 0f
@@ -181,8 +193,7 @@ class MainActivity : Activity() {
         view.animate().alpha(1f).translationY(0f).setDuration(240).start()
         if (id == "history") renderHistory()
         if (id == "memory") renderMemory()
-        if (id == "usage") loadServerUsage()
-        if (drawerOpen) setDrawer(false)
+        if (id == "usage" || id == "home") loadServerUsage(force = false)
     }
 
     private fun toast(text: String) = Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
@@ -198,64 +209,49 @@ class MainActivity : Activity() {
 
     // ---------- home ----------
 
-    private fun buildMenu() {
-        val column = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(20.dp, 0, 20.dp, 40.dp)
-        }
-        column.label("Speak anywhere. Keep your usual keyboard and tap or hold the floating mic in a text field to dictate.")
-        status = column.label("")
-        val mic = column.section("FLOATING MIC")
+    private fun homePage() = page {
+        status = label("")
+        homeDash = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.VERTICAL }
+        addView(homeDash, LinearLayout.LayoutParams(-1, -2))
+        val mic = section("FLOATING MIC")
         bubbleButton = mic.button("Show floating mic", primary = true) {
             if (FlowBubbleService.active != null) {
-                FlowBubbleService.stopByUser(this)
+                FlowBubbleService.stopByUser(this@MainActivity)
                 setupStatus.text = "Floating mic stopped. It stays off until you start it again."
                 bubbleButton.text = "Show floating mic"
             } else if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED &&
-                Settings.canDrawOverlays(this) && FlowAccessibilityService.active != null) {
+                Settings.canDrawOverlays(this@MainActivity)) {
                 settings.bubbleEnabled = true
-                startForegroundService(Intent(this, FlowBubbleService::class.java))
+                startForegroundService(Intent(this@MainActivity, FlowBubbleService::class.java))
                 setupStatus.text = "Floating mic is on. It keeps running until you stop it."
                 bubbleButton.text = "Stop floating mic"
             } else {
-                setupStatus.text = "Allow microphone, floating bubble and text insertion first (see Permissions)."
+                setupStatus.text = "Allow microphone and floating bubble first (Settings, Permissions)."
             }
         }
-        setupStatus = mic.label("It stays on until you stop it, and comes back after a restart.")
-
-        menu = ScrollView(this).apply { addView(column) }
+        setupStatus = mic.label("Tap it to dictate into a text field, or anywhere else to ask Flow a question. It comes back after a restart.")
+        renderDashboard()
     }
 
-    private fun buildDrawer(): LinearLayout {
-        val list = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(16.dp, 40.dp, 16.dp, 24.dp)
-        }
-        list.addView(TextView(this).apply { text = "Flow"; textSize = 28f; setTextColor(TEXT) })
-        list.addView(TextView(this).apply {
-            text = "Version ${Updater.installedVersion(this@MainActivity)}"
-            textSize = 13f
-            setTextColor(MUTED)
-            setPadding(0, 2.dp, 0, 18.dp)
-        })
-        list.menuRow("home", "Home", "Floating mic and status")
-        list.menuRow("dictation", "Dictation", "Sign in, gateway and floating mic tools")
-        list.menuRow("history", "History", "Search, copy and fix past dictations")
-        list.menuRow("memory", "Notes and reminders", "What Ask remembers and reminds you of")
-        list.menuRow("words", "Words and tone", "App tone, dictionary and snippets")
-        list.menuRow("style", "Writing style", "Auto cleanup, Hindi output and your style")
-        list.menuRow("usage", "Usage", "Server-tracked requests and tokens")
-        updatesSub = list.menuRow("updates", "Updates", "Flow ${Updater.installedVersion(this)}")
-        permissionsSub = list.menuRow("access", "Permissions", "Microphone, floating bubble, text insertion")
-        list.menuRow("backup", "Backup", "Move your settings between phone and PC")
-        return LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(getColor(R.color.ds_card))
-            elevation = 24.dp.toFloat()
-            addView(ScrollView(this@MainActivity).apply { addView(list) }, LinearLayout.LayoutParams(-1, -1))
-        }
+    // ---------- settings ----------
+
+    private fun settingsPage() = page {
+        val account = section("ACCOUNT")
+        account.label(settings.accountEmail.ifBlank { "Signed in" } + "\nFlow ${Updater.installedVersion(this@MainActivity)}")
+        val voice = section("VOICE")
+        voice.menuRow("dictation", "Dictation", "Account, language, sounds and floating mic")
+        val writing = section("WRITING")
+        writing.menuRow("words", "Words and tone", "App tone, dictionary and snippets")
+        writing.menuRow("style", "Writing style", "Auto cleanup, Hindi output and your style")
+        val ask = section("ASK")
+        ask.menuRow("memory", "Notes and reminders", "What Ask remembers and reminds you of")
+        val app = section("THIS APP")
+        permissionsSub = app.menuRow("access", "Permissions", "Microphone, floating bubble, text insertion")
+        updatesSub = app.menuRow("updates", "Updates", "Flow ${Updater.installedVersion(this@MainActivity)}")
+        app.menuRow("backup", "Backup", "Move your settings between phone and PC")
     }
 
+    /** A tappable row inside a settings card: title, a grey line under it, and a chevron. Returns the grey line. */
     private fun LinearLayout.menuRow(id: String, title: String, subtitle: String): TextView {
         val subtitleView = TextView(this@MainActivity).apply {
             text = subtitle
@@ -271,11 +267,12 @@ class MainActivity : Activity() {
         val row = LinearLayout(this@MainActivity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(4.dp, 14.dp, 4.dp, 14.dp)
+            setPadding(0, 12.dp, 0, 12.dp)
             isClickable = true
             background = RippleDrawable(ColorStateList.valueOf(getColor(R.color.ds_shadow)), null, ColorDrawable(getColor(R.color.ds_card)))
             setOnClickListener { showPage(id) }
             addView(texts, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(TextView(this@MainActivity).apply { text = "›"; textSize = 24f; setTextColor(MUTED) })
         }
         addView(row, LinearLayout.LayoutParams(-1, -2))
         return subtitleView
@@ -620,26 +617,6 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun usagePage() = page {
-        val server = section("YOUR USAGE (SERVER)")
-        serverUsageText = server.label("Sign in to see your usage.")
-        server.button("Refresh usage", primary = true) { loadServerUsage() }
-        val usage = section("THIS PHONE, THIS MONTH")
-        usageText = usage.label("")
-        usage.label("Estimated speech price per hour (US$). Adjust it to match your plan.")
-        val rate = EditText(this@MainActivity).apply {
-            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
-            setText(settings.sttUsdPerHour.toString())
-            styleField()
-        }
-        usage.addView(rate)
-        usage.button("Save price", primary = true) {
-            val value = rate.text.toString().toFloatOrNull()
-            if (value == null || value < 0f) toast("Enter a price like 0.54.")
-            else { settings.sttUsdPerHour = value; toast("Price saved."); refreshStatus() }
-        }
-    }
-
     private fun updatesPage() = page {
         label("Flow looks for new versions on GitHub about once a day and downloads them over Wi-Fi. Android always asks you to confirm an install.")
         val updates = section("VERSION")
@@ -871,30 +848,172 @@ class MainActivity : Activity() {
         goToSignIn() // sign-out and expired sessions both land on the sign-in screen
     }
 
-    private fun loadServerUsage() {
-        if (!::serverUsageText.isInitialized) return
-        scope.launch {
-            val saved = withContext(Dispatchers.IO) { settings.gatewayCredentials() }
-            if (saved == null) { serverUsageText.text = "Sign in to see your usage."; return@launch }
-            serverUsageText.text = "Loading..."
-            try {
-                val now = java.time.Instant.now()
-                val start = java.time.LocalDate.now(java.time.ZoneOffset.UTC).withDayOfMonth(1)
-                    .atStartOfDay(java.time.ZoneOffset.UTC).toInstant()
-                val summary = GatewayAuthClient.fetchUsageSummary(saved, start.toString(), now.plusSeconds(60).toString())
-                serverUsageText.text = formatServerUsage(summary)
-            } catch (error: Exception) {
-                serverUsageText.text = error.message ?: "Could not load usage."
+    // ---------- dashboard ----------
+
+    /** A small stat tile: a big number over a grey caption. */
+    private fun LinearLayout.tile(value: String, caption: String, last: Boolean = false) {
+        val box = LinearLayout(this@MainActivity).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(8.dp, 14.dp, 8.dp, 14.dp)
+            background = GradientDrawable().apply { setColor(getColor(R.color.ds_secondary)); cornerRadius = 14.dp.toFloat() }
+            addView(TextView(this@MainActivity).apply {
+                text = value; textSize = 22f; setTextColor(TEXT); typeface = android.graphics.Typeface.DEFAULT_BOLD; gravity = Gravity.CENTER
+            })
+            addView(TextView(this@MainActivity).apply { text = caption; textSize = 12f; setTextColor(MUTED); gravity = Gravity.CENTER })
+        }
+        addView(box, LinearLayout.LayoutParams(0, -2, 1f).apply { if (!last) marginEnd = 8.dp })
+    }
+
+    /** A labelled bar: name on the left, count on the right, a coloured meter under them. */
+    private fun LinearLayout.meterRow(name: String, valueText: String, fraction: Float, tint: Int = getColor(R.color.ds_primary)) {
+        val line = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.HORIZONTAL }
+        line.addView(TextView(this@MainActivity).apply { text = name; textSize = 14f; setTextColor(TEXT) }, LinearLayout.LayoutParams(0, -2, 1f))
+        line.addView(TextView(this@MainActivity).apply { text = valueText; textSize = 13f; setTextColor(MUTED) })
+        addView(line, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 12.dp })
+        addView(MeterBarView(this@MainActivity).apply { this.fraction = fraction; this.tint = tint },
+            LinearLayout.LayoutParams(-1, 8.dp).apply { topMargin = 5.dp })
+    }
+
+    private fun renderDashboard() {
+        if (::homeDash.isInitialized) renderHome()
+        if (::usageDash.isInitialized) renderUsageCards()
+    }
+
+    private fun renderHome() {
+        homeDash.removeAllViews()
+        val data = dashboard
+        val quotaCard = homeDash.section("TODAY'S QUOTA")
+        if (data == null) { quotaCard.label(dashStatus); return }
+        val quota = data.quota
+        if (quota != null) {
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            val ring = QuotaRingView(this).apply {
+                fraction = quota.fraction
+                big = quota.used.toString()
+                small = if (quota.limit != null) "of ${quota.limit} today" else "requests today"
             }
+            row.addView(ring, LinearLayout.LayoutParams(150.dp, 150.dp))
+            val side = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(16.dp, 0, 0, 0) }
+            side.addView(TextView(this).apply {
+                text = quota.plan.replaceFirstChar(Char::uppercase) + " plan"; textSize = 17f; setTextColor(TEXT)
+                typeface = android.graphics.Typeface.DEFAULT_BOLD
+            })
+            side.addView(TextView(this).apply {
+                text = quota.remaining?.let { "$it requests left" } ?: "No daily limit"
+                textSize = 14f; setTextColor(if (quota.fraction >= 0.9f) getColor(R.color.ds_error_text) else MUTED); setPadding(0, 4.dp, 0, 0)
+            })
+            DashboardLogic.resetText(quota.resetInSeconds)?.let {
+                side.addView(TextView(this).apply { text = it; textSize = 13f; setTextColor(MUTED); setPadding(0, 2.dp, 0, 0) })
+            }
+            row.addView(side, LinearLayout.LayoutParams(0, -2, 1f))
+            quotaCard.addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 8.dp })
+        } else quotaCard.label("Quota is not available right now.")
+
+        val month = data.month
+        val tiles = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        tiles.tile(month?.totalEvents?.toString() ?: "–", "requests this month")
+        val tokens = month?.let { it.observed.totalTokens + it.estimated.totalTokens }
+        tiles.tile(tokens?.let(DashboardLogic::compact) ?: "–", "tokens this month")
+        tiles.tile(DashboardLogic.successPercent(data.events)?.let { "$it%" } ?: "–", "succeeded", last = true)
+        homeDash.addView(tiles, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 18.dp })
+
+        val week = homeDash.section("LAST 7 DAYS")
+        val days = DashboardLogic.dailyCounts(data.events, 7, java.time.Instant.now(), java.time.ZoneId.systemDefault())
+        if (days.all { it.second == 0 }) week.label("No requests in the last week. Dictate something and it shows up here.")
+        else {
+            week.addView(DayBarsView(this).apply { set(days) }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 8.dp })
+            week.label("Your latest ${data.events.size} requests.", 12f)
         }
     }
 
-    private fun formatServerUsage(summary: UsageSummaryResponse): String {
-        val input = summary.observed.inputTokens + summary.estimated.inputTokens
-        val output = summary.observed.outputTokens + summary.estimated.outputTokens
-        val total = summary.observed.totalTokens + summary.estimated.totalTokens
-        val estimated = if (summary.estimated.eventCount > 0) "\nIncludes ${summary.estimated.eventCount} estimated requests." else ""
-        return "${summary.totalEvents} requests this month\n$total tokens ($input in, $output out)$estimated"
+    private fun renderUsageCards() {
+        usageDash.removeAllViews()
+        val data = dashboard
+        if (data == null) { usageDash.section("YOUR USAGE").label(dashStatus); return }
+        val apps = usageDash.section("BY APP · LAST 30 DAYS")
+        val used = data.services.filter { it.requests > 0 }
+        if (used.isEmpty()) apps.label("No requests yet.")
+        else {
+            val peak = used.maxOf { it.requests }.coerceAtLeast(1)
+            val palette = intArrayOf(R.color.ds_primary, R.color.ds_success, R.color.ds_warning, R.color.ds_info)
+            used.sortedByDescending { it.requests }.forEachIndexed { i, s ->
+                val failed = if (s.failed > 0) " · ${s.failed} failed" else ""
+                apps.meterRow(s.label, "${s.requests} requests$failed", s.requests.toFloat() / peak, getColor(palette[i % palette.size]))
+            }
+        }
+        data.month?.let { month ->
+            val tokenCard = usageDash.section("TOKENS THIS MONTH")
+            val input = month.observed.inputTokens + month.estimated.inputTokens
+            val output = month.observed.outputTokens + month.estimated.outputTokens
+            val peak = maxOf(input, output, 1L)
+            tokenCard.meterRow("Sent", DashboardLogic.compact(input), input.toFloat() / peak)
+            tokenCard.meterRow("Received", DashboardLogic.compact(output), output.toFloat() / peak, getColor(R.color.ds_success))
+            if (month.estimated.eventCount > 0) tokenCard.label("Includes ${month.estimated.eventCount} estimated requests.", 12f)
+        }
+        val recent = usageDash.section("RECENT REQUESTS")
+        if (data.events.isEmpty()) recent.label("No requests yet. Dictate something and it shows up here.")
+        data.events.take(12).forEach { e ->
+            val good = e.status.equals("SUCCEEDED", ignoreCase = true)
+            val bad = e.status.equals("FAILED", ignoreCase = true)
+            val line = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, 9.dp, 0, 9.dp) }
+            line.addView(View(this).apply {
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(getColor(if (good) R.color.ds_success else if (bad) R.color.ds_destructive else R.color.ds_warning))
+                }
+            }, LinearLayout.LayoutParams(9.dp, 9.dp).apply { marginEnd = 12.dp })
+            val text = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            text.addView(TextView(this).apply { this.text = DashboardLogic.operationLabel(e.operation); textSize = 15f; setTextColor(TEXT) })
+            text.addView(TextView(this).apply {
+                this.text = DashboardLogic.timeText(e.occurredAt, java.time.ZoneId.systemDefault()); textSize = 12f; setTextColor(MUTED)
+            })
+            line.addView(text, LinearLayout.LayoutParams(0, -2, 1f))
+            val tokens = e.usage?.totalTokens?.takeIf { it > 0 }?.let { "${DashboardLogic.compact(it)} tokens" }
+            line.addView(TextView(this).apply {
+                this.text = listOfNotNull(tokens, e.latencyMs?.let { "${it} ms" }).joinToString(" · ")
+                textSize = 12f; setTextColor(MUTED)
+            })
+            recent.addView(line, LinearLayout.LayoutParams(-1, -2))
+        }
+    }
+
+    private fun usagePage() = page {
+        label(settings.accountEmail.let { if (it.isBlank()) "Signed in" else "Signed in as $it" })
+        usageDash = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.VERTICAL }
+        addView(usageDash, LinearLayout.LayoutParams(-1, -2))
+        button("Refresh usage", primary = true) { loadServerUsage(force = true) }
+        val usage = section("THIS PHONE, THIS MONTH")
+        usageText = usage.label("")
+        usage.label("Estimated speech price per hour (US$). Adjust it to match your plan.")
+        val rate = EditText(this@MainActivity).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+            setText(settings.sttUsdPerHour.toString())
+            styleField()
+        }
+        usage.addView(rate)
+        usage.button("Save price", primary = true) {
+            val value = rate.text.toString().toFloatOrNull()
+            if (value == null || value < 0f) toast("Enter a price like 0.54.")
+            else { settings.sttUsdPerHour = value; toast("Price saved."); refreshStatus() }
+        }
+        renderDashboard()
+    }
+
+    private fun loadServerUsage(force: Boolean = true) {
+        if (!force && dashboard != null && System.currentTimeMillis() - lastDashLoad < 20_000) return
+        scope.launch {
+            val saved = withContext(Dispatchers.IO) { settings.gatewayCredentials() }
+            if (saved == null) { dashStatus = "Sign in to see your usage."; renderDashboard(); return@launch }
+            if (dashboard == null) { dashStatus = "Loading your usage…"; renderDashboard() }
+            try {
+                dashboard = DashboardLogic.load(saved)
+                lastDashLoad = System.currentTimeMillis()
+            } catch (error: Exception) {
+                if (dashboard == null) dashStatus = error.message ?: "Could not load usage."
+            }
+            renderDashboard()
+        }
     }
 
     private fun refreshStatus() {
@@ -904,7 +1023,11 @@ class MainActivity : Activity() {
         val access = FlowAccessibilityService.active != null
         val hasSession = settings.isLoggedIn()
         val ready = mic && overlay && access && hasSession
-        status.text = "Mic ${if (mic) "ready" else "needed"} · Bubble ${if (overlay) "ready" else "needed"} · Text access ${if (access) "ready" else "needed"} · ${if (hasSession) "Signed in" else "Signed out"}"
+        status.text = if (ready) "Ready. Tap the floating mic to dictate or ask."
+            else listOfNotNull(
+                "Allow the microphone".takeIf { !mic }, "Allow the floating bubble".takeIf { !overlay },
+                "Turn on text insertion to type into fields (Ask works without it)".takeIf { !access },
+            ).joinToString(" · ") + ". Open Settings, Permissions."
         status.setTextColor(getColor(if (ready) R.color.ds_success_text else R.color.ds_warning_text))
         val allowed = listOf(mic, overlay, access).count { it }
         permissionsSub.text = if (allowed == 3) "All allowed" else "$allowed of 3 allowed · action needed"
