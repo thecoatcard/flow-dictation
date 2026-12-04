@@ -22,7 +22,7 @@ mic (16 kHz PCM) -> AiMagic gateway live transcription -> optional gateway clean
 ## Download and install (Windows)
 
 1. Download the [Windows installer](https://github.com/thecoatcard/flow-dictation/releases/download/v0.1.38/Flow.Setup.0.0.30.exe) from [Releases](https://github.com/thecoatcard/flow-dictation/releases/latest). You do not need Git or Node.js to use the installer.
-2. Run `Flow.Setup.0.0.29.exe` and follow the setup wizard. It installs per user and can create desktop and Start menu shortcuts. The installer is unsigned, so Windows may show a SmartScreen warning.
+2. Run `Flow.Setup.0.0.30.exe` and follow the setup wizard. It installs per user and can create desktop and Start menu shortcuts. The installer is unsigned, so Windows may show a SmartScreen warning.
 3. On first launch, enter your email and the verification code. In Settings, test the connection and use **Record 5 seconds** to check your microphone.
 4. Hold **Right Ctrl** (default), speak, and release to insert text.
 
@@ -44,7 +44,7 @@ To download the installer from PowerShell with the [GitHub CLI](https://cli.gith
 
 ```powershell
 gh release download v0.1.30 --repo thecoatcard/flow-dictation --pattern '*.exe'
-Start-Process -FilePath '.\Flow.Setup.0.0.29.exe'
+Start-Process -FilePath '.\Flow.Setup.0.0.30.exe'
 ```
 
 `git clone` downloads the source code; use the installer link above if you only want to run Flow.
@@ -66,7 +66,7 @@ To build the Windows setup installer from the cloned repository:
 ```powershell
 pnpm test
 pnpm --filter @flow/desktop dist
-Start-Process -FilePath '.\apps\desktop\release\Flow.Setup.0.0.29.exe'
+Start-Process -FilePath '.\apps\desktop\release\Flow.Setup.0.0.30.exe'
 ```
 
 The installer is written to `apps/desktop/release/`. To update an existing clone, run `git pull --ff-only` and `pnpm install` before rebuilding.
