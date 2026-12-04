@@ -5,7 +5,7 @@ object SpeechChunks {
     /** The gateway reads at most this many characters per request. */
     const val MAX_CHARS = 1200
 
-    private val SENTENCE = Regex("[^.!?\n]+[.!?]*\s*|\n+")
+    private val SENTENCE = Regex("[^.!?\\n]+[.!?]*\\s*|\\n+")
 
     fun split(text: String, max: Int = MAX_CHARS): List<String> {
         val chunks = ArrayList<String>()
