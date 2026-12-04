@@ -14,6 +14,7 @@ class GatewayAuthProtocolTest {
         val verify = SimpleJson.parseObject(GatewayProtocol.buildOtpVerifyBody("a@b.com", " 123456 "))!!
         assertEquals("a@b.com", verify["email"])
         assertEquals("123456", verify["otp"])
+        assertEquals("dictation", verify["client"])
     }
 
     @Test(expected = IllegalArgumentException::class)

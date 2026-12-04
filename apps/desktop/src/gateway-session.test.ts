@@ -80,6 +80,7 @@ describe('sign in', () => {
       `${BASE}/auth/verify`,
       `${BASE}/auth/v2/installations/session`,
     ]);
+    expect(calls[0]!.body.client).toBe('dictation');
     expect(calls[1]!.body.product).toBe('dictation');
     expect(store.value()).toMatchObject({
       baseUrl: BASE,

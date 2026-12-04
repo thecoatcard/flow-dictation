@@ -318,10 +318,12 @@ object GatewayProtocol {
         require(cleanEmail.contains('@') && cleanEmail.length >= 3) { "Enter a valid email address." }
         require(cleanOtp.isNotEmpty()) { "Enter the 6-digit OTP code." }
         val cleanReferral = referralCode?.trim()?.takeIf(String::isNotEmpty)
+        // `client` gives this app its own session slot, so signing in here never logs the user out of other apps.
+        val base = "\"email\":${jsonString(cleanEmail)},\"otp\":${jsonString(cleanOtp)},\"client\":\"dictation\""
         return if (cleanReferral != null) {
-            "{\"email\":${jsonString(cleanEmail)},\"otp\":${jsonString(cleanOtp)},\"referralCode\":${jsonString(cleanReferral)}}"
+            "{$base,\"referralCode\":${jsonString(cleanReferral)}}"
         } else {
-            "{\"email\":${jsonString(cleanEmail)},\"otp\":${jsonString(cleanOtp)}}"
+            "{$base}"
         }
     }
 

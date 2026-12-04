@@ -891,7 +891,8 @@ export async function verifyOtpAndCreateSession(
   const verifyRes = await fetchFn(`${cleanUrl}/auth/verify`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(referralCode ? { email, otp, referralCode } : { email, otp }),
+    // Own session slot per app: signing in here never logs the user out of other AiMagic apps.
+    body: JSON.stringify({ email, otp, client: 'dictation', ...(referralCode ? { referralCode } : {}) }),
   });
   const verifyBody = await parseJsonSafe(verifyRes);
   if (!verifyRes.ok) throw httpErrorFromBody(verifyRes.status, verifyBody);
