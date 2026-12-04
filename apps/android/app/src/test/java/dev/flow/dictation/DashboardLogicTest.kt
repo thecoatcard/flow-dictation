@@ -20,6 +20,15 @@ class DashboardLogicTest {
     }
 
     @Test
+    fun appRequestsCountTowardsTodaysQuota() {
+        val quota = QuotaInfo("premium", used = 0, limit = 1000, resetInSeconds = 86_400)
+        val services = listOf(ServiceUsage("Dictation", 9, 3, 0, 0), ServiceUsage("Flow", 4, 2, 0, 0))
+        assertEquals(5L, DashboardLogic.withGatewayUse(quota, services).used)
+        // The older web API count wins when it is larger.
+        assertEquals(7L, DashboardLogic.withGatewayUse(quota.copy(used = 7), services).used)
+    }
+
+    @Test
     fun quotaWithoutLimitIsUnlimited() {
         val q = DashboardLogic.parseQuota("""{"plan":"owner","used_today":0,"limit":null,"remaining":null,"reset_in_seconds":null}""")!!
         assertNull(q.limit)

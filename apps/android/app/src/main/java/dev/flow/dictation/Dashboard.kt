@@ -59,6 +59,13 @@ internal object DashboardLogic {
         }
     }
 
+    /**
+     * The quota endpoint counts only the older web API. Requests from Flow, Dictation, Web and Interview
+     * are counted per app, so today's use is whichever is larger: otherwise the ring stays empty.
+     */
+    fun withGatewayUse(quota: QuotaInfo, services: List<ServiceUsage>): QuotaInfo =
+        quota.copy(used = maxOf(quota.used, services.sumOf { it.today }))
+
     /** Requests per local day for the last [days] days, oldest first, with zero for quiet days. */
     fun dailyCounts(events: List<UsageEventItem>, days: Int, now: Instant, zone: ZoneId): List<Pair<LocalDate, Int>> {
         val today = now.atZone(zone).toLocalDate()
@@ -112,17 +119,19 @@ internal object DashboardLogic {
             if (r.code in 200..299) r.body else null
         } catch (_: IOException) { null }
 
-        val quota = get("/v1/quota")?.let(::parseQuota)
         val services = get("/v1/usage/services", "?days=30")?.let(::parseServices).orEmpty()
+        val quota = get("/v1/quota")?.let(::parseQuota)?.let { withGatewayUse(it, services) }
         val start = java.time.LocalDate.now(java.time.ZoneOffset.UTC).withDayOfMonth(1)
             .atStartOfDay(java.time.ZoneOffset.UTC).toInstant()
+        // The server accepts only whole-millisecond UTC times, and Instant.now() can carry microseconds.
+        val end = Instant.now().plusSeconds(60).truncatedTo(java.time.temporal.ChronoUnit.MILLIS)
         val month = runCatching {
-            GatewayAuthClient.fetchUsageSummary(credentials, start.toString(), Instant.now().plusSeconds(60).toString())
+            GatewayAuthClient.fetchUsageSummary(credentials, start.toString(), end.toString())
         }.getOrNull()
         val events = runCatching { GatewayAuthClient.fetchUsageEvents(credentials, limit = 100).events }.getOrDefault(emptyList())
         if (quota == null && services.isEmpty() && month == null && events.isEmpty()) {
             // Nothing came back: let the caller show the real reason instead of an empty dashboard.
-            GatewayAuthClient.fetchUsageSummary(credentials, start.toString(), Instant.now().plusSeconds(60).toString())
+            GatewayAuthClient.fetchUsageSummary(credentials, start.toString(), end.toString())
         }
         return DashboardData(quota, services, month, events)
     }
@@ -179,6 +188,10 @@ class DayBarsView(context: Context) : View(context) {
     private var names: List<String> = emptyList()
     private val density = resources.displayMetrics.density
     private val bar = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = context.getColor(R.color.ds_primary) }
+    private val past = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = context.getColor(R.color.ds_primary); alpha = 120 }
+    private val today = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = context.getColor(R.color.ds_foreground); textSize = 11 * density; textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD
+    }
     private val empty = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = context.getColor(R.color.ds_secondary) }
     private val value = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = context.getColor(R.color.ds_foreground); textSize = 11 * density; textAlign = Paint.Align.CENTER
@@ -201,17 +214,20 @@ class DayBarsView(context: Context) : View(context) {
     override fun onDraw(canvas: Canvas) {
         if (values.isEmpty()) return
         val top = 18 * density
-        val bottom = height - 20 * density
+        val bottom = height - 22 * density
         val slot = width.toFloat() / values.size
         val barWidth = slot * 0.5f
         val peak = (values.maxOrNull() ?: 0).coerceAtLeast(1)
+        canvas.drawRect(0f, bottom, width.toFloat(), bottom + density, empty)
         values.forEachIndexed { i, v ->
             val cx = slot * i + slot / 2
-            val h = if (v == 0) 4 * density else (bottom - top) * v / peak
+            val isToday = i == values.lastIndex
+            val h = if (v == 0) 3 * density else maxOf((bottom - top) * v / peak, 6 * density)
             rect.set(cx - barWidth / 2, bottom - h, cx + barWidth / 2, bottom)
-            canvas.drawRoundRect(rect, 6 * density, 6 * density, if (v == 0) empty else bar)
-            if (v > 0) canvas.drawText(v.toString(), cx, bottom - h - 4 * density, value)
-            canvas.drawText(names[i], cx, height - 4 * density, name)
+            // Today stands out, earlier days are quieter, and a day with no requests is only a stub.
+            canvas.drawRoundRect(rect, 6 * density, 6 * density, if (v == 0) empty else if (isToday) bar else past)
+            if (v > 0) canvas.drawText(v.toString(), cx, bottom - h - 5 * density, value)
+            canvas.drawText(if (isToday) "Today" else names[i], cx, height - 5 * density, if (isToday) today else name)
         }
     }
 }

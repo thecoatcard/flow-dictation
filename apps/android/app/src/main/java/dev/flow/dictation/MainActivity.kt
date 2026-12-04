@@ -923,7 +923,7 @@ class MainActivity : Activity() {
         if (days.all { it.second == 0 }) week.label("No requests in the last week. Dictate something and it shows up here.")
         else {
             week.addView(DayBarsView(this).apply { set(days) }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 8.dp })
-            week.label("Your latest ${data.events.size} requests.", 12f)
+            week.label("${days.sumOf { it.second }} requests in the last 7 days.", 12f)
         }
     }
 
