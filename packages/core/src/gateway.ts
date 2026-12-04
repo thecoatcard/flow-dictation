@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { CleanupClient } from './cleanup';
 import type { LiveConnect, LiveHandlers, LiveSessionLike } from './stt';
 
-export type GatewayOperation = 'dictation_cleanup' | 'dictation_ask' | 'dictation_command';
+export type GatewayOperation = 'dictation_cleanup' | 'dictation_ask' | 'dictation_command' | 'dictation_speak';
 
 export interface GatewayErrorOptions {
   status?: number;
@@ -436,6 +436,50 @@ export function createGatewayCleanupClient(
       const usage = extractUsage(body.usage);
       if (usage) options.onUsage?.(usage);
       return body.text;
+    },
+  };
+}
+
+export interface GatewaySpeakerOptions {
+  /** Gateway operation ID. Defaults to 'dictation_speak'. */
+  operation?: GatewayOperation;
+  /** Logical model alias. Defaults to 'tts_default'. */
+  model?: string;
+}
+
+/** Longest text one speak request may carry. The gateway rejects more. */
+export const MAX_SPEAK_CHARS = 1200;
+
+/**
+ * Natural read-aloud voice through the gateway (`POST /v1/ai/speak`). Each call returns one WAV clip
+ * for text up to MAX_SPEAK_CHARS. Callers fall back to the system voice when it throws.
+ */
+export function createGatewaySpeaker(config: GatewayClientConfig, options: GatewaySpeakerOptions = {}) {
+  const baseUrl = normalizeBaseUrl(config.baseUrl);
+  const newKey = config.newIdempotencyKey ?? randomUUID;
+  const operation: GatewayOperation = options.operation ?? 'dictation_speak';
+  const model = options.model ?? 'tts_default';
+
+  return {
+    async synthesize(text: string, signal?: AbortSignal): Promise<Buffer> {
+      const payload = JSON.stringify({ operation, model, input: { text } });
+      const idempotencyKey = newKey();
+      const res = await fetchWithAuthRetry(config, `${baseUrl}/v1/ai/speak`, (token) => ({
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+          'Idempotency-Key': idempotencyKey,
+        },
+        body: payload,
+        signal,
+      }));
+      const body = await parseJsonSafe(res);
+      if (!res.ok) throw httpErrorFromBody(res.status, body);
+      if (typeof body.audio !== 'string' || body.audio.length === 0) {
+        throw new GatewayError('Gateway response is missing audio.', { status: res.status, code: 'INVALID_RESPONSE' });
+      }
+      return Buffer.from(body.audio, 'base64');
     },
   };
 }

@@ -153,14 +153,17 @@ object GatewayProtocol {
     const val OPERATION_ASK = "dictation_ask"
     const val OPERATION_COMMAND = "dictation_command"
     const val OPERATION_LIVE = "dictation_live"
+    const val OPERATION_SPEAK = "dictation_speak"
 
     const val MODEL_TEXT_FAST = "text_fast"
     const val MODEL_LIVE_STT = "live_stt"
+    const val MODEL_TTS = "tts_default"
 
     const val TOOL_GOOGLE_SEARCH = "google_search"
 
     const val LIVE_SUBPROTOCOL = "aimagic-live.v1"
     const val GENERATE_PATH = "/v1/ai/generate"
+    const val SPEAK_PATH = "/v1/ai/speak"
     const val STATUS_PATH = "/v1/ai/status"
     const val LIVE_SESSIONS_PATH = "/v1/ai/live/sessions"
     const val LIVE_CONNECT_PATH = "/v1/ai/live/connect"
@@ -278,6 +281,20 @@ object GatewayProtocol {
             append("},")
             append("\"tools\":[").append(toolsJson).append(']')
             append('}')
+        }
+    }
+
+    fun buildSpeakBody(text: String): String =
+        "{\"operation\":${jsonString(OPERATION_SPEAK)},\"model\":${jsonString(MODEL_TTS)},\"input\":{\"text\":${jsonString(text)}}}"
+
+    /** The WAV clip bytes from a `/v1/ai/speak` reply. */
+    fun parseSpeakResponse(raw: String): ByteArray {
+        val obj = SimpleJson.parseObject(raw) ?: throw IOException("Gateway response was invalid.")
+        val audio = obj.string("audio")?.takeIf(String::isNotEmpty) ?: throw IOException("Gateway response missing audio.")
+        return try {
+            java.util.Base64.getDecoder().decode(audio)
+        } catch (_: IllegalArgumentException) {
+            throw IOException("Gateway audio was invalid.")
         }
     }
 
@@ -504,7 +521,7 @@ object GatewayProtocol {
         return ops.mapNotNull { entry ->
             val item = entry as? Map<*, *> ?: return@mapNotNull null
             val operation = item["operation"] as? String ?: return@mapNotNull null
-            val model = if (operation == OPERATION_LIVE) MODEL_LIVE_STT else MODEL_TEXT_FAST
+            val model = when (operation) { OPERATION_LIVE -> MODEL_LIVE_STT; OPERATION_SPEAK -> MODEL_TTS; else -> MODEL_TEXT_FAST }
             operation.takeIf { item["enabled"] == true && model in (item["models"] as? List<*> ?: emptyList<Any>()) }
         }.toSet()
     }

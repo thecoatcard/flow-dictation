@@ -39,6 +39,14 @@ object CommandMode {
     fun isDeleteRequest(instruction: String): Boolean =
         deleteRequest.matches(instruction.lowercase().replace(Regex("[^\\p{L}\\p{N}' ]+"), " ").replace(Regex("\\s+"), " ").trim())
 
+    private val speakRequest = Regex(
+        "^(?:please |just |can you |could you |will you )?(?:read|speak|say|narrate|voice)(?: (?:this|that|it|the|selected|selection|text|out|aloud|loud|to|me|for|back|all|whole|these|those|message|please))*$"
+    )
+
+    /** "Read this aloud": the selection is read out, not rewritten. Needs no model. */
+    fun isSpeakRequest(instruction: String): Boolean =
+        speakRequest.matches(instruction.lowercase().replace(Regex("[^\\p{L}\\p{N}' ]+"), " ").replace(Regex("\\s+"), " ").trim())
+
     /** The text to put back ("" removes the selection), or null when it could not be done safely (leave the user's text alone). */
     suspend fun edit(
         selection: String,

@@ -121,6 +121,13 @@ class CleanupPromptTest {
             .forEach { assertEquals(it, null, DictationPipeline.detectCommand(it)) }
     }
 
+    @Test fun speakRequestsNeedNoModel() {
+        listOf("read this aloud", "Speak this.", "read it out loud", "please read the selected text", "can you read this to me")
+            .forEach { assertTrue(it, CommandMode.isSpeakRequest(it)) }
+        listOf("make this shorter", "read this and fix the grammar", "translate to hindi")
+            .forEach { assertEquals(it, false, CommandMode.isSpeakRequest(it)) }
+    }
+
     @Test fun deleteRequestsNeedNoModel() {
         listOf("delete this", "Delete that.", "please delete the selected text", "delete the last text that it has entered", "get rid of this")
             .forEach { assertTrue(it, CommandMode.isDeleteRequest(it)) }

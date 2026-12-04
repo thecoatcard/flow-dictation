@@ -29,6 +29,22 @@ export function isDeleteRequest(instruction: string): boolean {
   return DELETE_REQUEST.test(words);
 }
 
+const SPEAK_REQUEST =
+  /^(?:please |just |can you |could you |will you )?(?:read|speak|say|narrate|voice)(?: (?:this|that|it|the|selected|selection|text|out|aloud|loud|to|me|for|back|all|whole|these|those|message|please))*$/;
+
+/**
+ * "Read this aloud", "speak this": the selection should be read out, not rewritten. Needs no model,
+ * and a rewrite of the same text would only come back unchanged.
+ */
+export function isSpeakRequest(instruction: string): boolean {
+  const words = instruction
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}' ]+/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return SPEAK_REQUEST.test(words);
+}
+
 export function buildCommandPrompt(config: FlowConfig): string {
   return [
     "You rewrite the user's selected text by following their spoken instruction. You are not an assistant or an agent.",

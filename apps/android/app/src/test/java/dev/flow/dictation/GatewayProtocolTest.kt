@@ -280,4 +280,13 @@ class GatewayProtocolTest {
         assertFalse(input.containsKey("systemInstruction"))
         assertEquals("hi", input["text"])
     }
+
+    @Test fun buildsTheSpeakBodyAndReadsTheClip() {
+        val body = SimpleJson.parseObject(GatewayProtocol.buildSpeakBody("Say \"hi\""))!!
+        assertEquals("dictation_speak", body["operation"])
+        assertEquals("tts_default", body["model"])
+        assertEquals("Say \"hi\"", (body["input"] as Map<*, *>)["text"])
+        val clip = GatewayProtocol.parseSpeakResponse("""{"audio":"UklGRg==","mime_type":"audio/wav"}""")
+        assertEquals("RIFF", String(clip))
+    }
 }

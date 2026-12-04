@@ -30,6 +30,7 @@ import {
   clearReminder,
   createBackendWarmer,
   createGatewayCleanupClient,
+  createGatewaySpeaker,
   createGatewayLiveConnect,
   fetchGatewayUsage,
   fetchGatewayUsageEvents,
@@ -59,7 +60,7 @@ import { createHotkeyHandler, parseCombo, type Chord } from './hotkey';
 import { Inserter } from './inserter';
 import { AnswerWindow } from './answer-window';
 import { Overlay } from './overlay-window';
-import { speak, stopSpeaking } from './speech';
+import { setSynthesizer, speak, stopSpeaking } from './speech';
 import { checkPermissions, openPermissionSettings } from './permissions';
 import { GatewayVault } from './secret';
 import { GatewaySessionManager } from './gateway-session';
@@ -310,6 +311,10 @@ function createDictation(
 ): Dictation {
   const { store, mic, usage, history, memory } = svc;
   const inserter = new Inserter();
+  // Natural read-aloud voice. Signed out or any failure falls back to the system voice.
+  setSynthesizer((text, signal) =>
+    createGatewaySpeaker(svc.auth.clientConfig(), { operation: 'dictation_speak' }).synthesize(text, signal),
+  );
   return new Dictation({
     mic: {
       start: (onChunk) => mic.start(onChunk, store.get().app.micDeviceId || undefined),

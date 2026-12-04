@@ -695,6 +695,36 @@ class GeminiEditor(private val credentials: GatewayCredentials) {
     )
 
     /**
+     * Calls `POST /v1/ai/speak` and returns one WAV clip for [text] (at most 1200 characters).
+     * Refreshes the session once on HTTP 401. Throws [IOException] on any failure, so the caller
+     * can read the text with the phone's own voice instead.
+     */
+    suspend fun speakAudio(text: String, timeoutMs: Long = 25_000): ByteArray {
+        val body = GatewayProtocol.buildSpeakBody(text)
+        val url = GatewayProtocol.httpUrl(credentials.baseUrl, GatewayProtocol.SPEAK_PATH)
+        val key = UUID.randomUUID().toString()
+        fun send(token: String): Request = Request.Builder()
+            .url(url)
+            .header("Authorization", GatewayProtocol.bearerHeader(token))
+            .header("Idempotency-Key", key)
+            .post(body.toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+
+        val current = active
+        val latest = current.tokenProvider?.invoke()?.trim()?.takeIf(String::isNotEmpty) ?: current.accessToken
+        var result = executeHttp(send(latest), timeoutMs)
+        if (result.code == 401) {
+            val refreshed = GatewayAuthClient.refreshCredentials(current.copy(accessToken = latest))
+            if (refreshed != null) {
+                active = refreshed
+                result = executeHttp(send(refreshed.accessToken), timeoutMs)
+            }
+        }
+        if (result.code !in 200..299) throw IOException("Speak request failed (HTTP ${result.code}).")
+        return GatewayProtocol.parseSpeakResponse(result.body)
+    }
+
+    /**
      * Calls `POST /v1/ai/generate` on AiMagicBackend. On HTTP 401 the session is refreshed once
      * (single-flight, rotated tokens persisted by the credentials callback) and the call is retried.
      * [search] adds `google_search` to the `tools` array (used for `dictation_ask`).

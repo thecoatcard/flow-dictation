@@ -8,6 +8,7 @@ import {
   createBackendWarmer,
   createGatewayCleanupClient,
   createGatewayLiveConnect,
+  createGatewaySpeaker,
   GatewayError,
   type GatewayWebSocketLike,
 } from './gateway';
@@ -650,5 +651,35 @@ describe('createBackendWarmer', () => {
     expect(w.isWarming()).toBe(false);
     t = 14 * 60_000;
     expect(w.isWarming()).toBe(true);
+  });
+});
+
+describe('createGatewaySpeaker', () => {
+  const config = (fetchMock: unknown) => ({
+    baseUrl: GATEWAY_BASE,
+    getAccessToken: () => TOKEN,
+    fetch: fetchMock as typeof fetch,
+    newIdempotencyKey: () => 'idem-speak-1',
+  });
+
+  it('posts the text to /v1/ai/speak and returns the WAV bytes', async () => {
+    const calls: Array<{ url: string; init: RequestInit }> = [];
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      calls.push({ url: String(input), init: init ?? {} });
+      return jsonResponse({ audio: Buffer.from('RIFFdata').toString('base64'), mime_type: 'audio/wav', sample_rate: 24000 });
+    });
+    const audio = await createGatewaySpeaker(config(fetchMock)).synthesize('Hello there');
+    expect(audio.toString()).toBe('RIFFdata');
+    expect(calls[0]!.url).toBe(`${GATEWAY_BASE}/v1/ai/speak`);
+    expect(JSON.parse(String(calls[0]!.init.body))).toEqual({
+      operation: 'dictation_speak',
+      model: 'tts_default',
+      input: { text: 'Hello there' },
+    });
+  });
+
+  it('throws on quota exhausted so the caller can use the system voice', async () => {
+    const fetchMock = vi.fn(async () => jsonResponse({ code: 'QUOTA_EXCEEDED', error: 'Gateway quota exceeded' }, 429));
+    await expect(createGatewaySpeaker(config(fetchMock)).synthesize('Hi')).rejects.toBeInstanceOf(GatewayError);
   });
 });

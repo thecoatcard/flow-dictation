@@ -5,6 +5,7 @@ import {
   buildCommandPrompt,
   editSelection,
   isDeleteRequest,
+  isSpeakRequest,
   MAX_SELECTION_CHARS,
 } from './command';
 import { defaultConfig } from './config';
@@ -172,4 +173,15 @@ describe('Command Mode', () => {
       await editSelection('text', 'shorten', { config, client: hang, timeoutMs: 30 }),
     ).toBeNull();
   });
+});
+
+describe('isSpeakRequest', () => {
+  it.each(['read this aloud', 'Speak this.', 'read it out loud', 'please read the selected text', 'can you read this to me', 'say it'])(
+    '%s is a speak request',
+    (s) => expect(isSpeakRequest(s)).toBe(true),
+  );
+  it.each(['make this shorter', 'read this and fix the grammar', 'translate to hindi', 'say hello to everyone'])(
+    '%s goes to the model',
+    (s) => expect(isSpeakRequest(s)).toBe(false),
+  );
 });

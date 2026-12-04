@@ -165,7 +165,11 @@ class FlowBubbleService : Service() {
 
     private var speaker: Speaker? = null
     private var answerCard: AnswerCard? = null
-    private fun speaker() = speaker ?: Speaker(this).also { speaker = it }
+    // Natural voice from the gateway. A signed-out session or any failure falls back to the phone's voice.
+    private fun speaker() = speaker ?: Speaker(this) { text ->
+        val credentials = settings.gatewayCredentials() ?: throw java.io.IOException("Signed out")
+        GeminiEditor(credentials).speakAudio(text)
+    }.also { speaker = it }
     private fun answerCard() = answerCard ?: AnswerCard(this, windows, speaker()) { bubbleRect() }.also { answerCard = it }
 
     /** The floating mic's rectangle on screen, which the answer card grows out of. */
@@ -630,6 +634,12 @@ class FlowBubbleService : Service() {
                 val toEdit = selected
                 val editIn = editTarget
                 if (editIn != null && toEdit != null) {
+                    if (CommandMode.isSpeakRequest(transcript)) {
+                        // "Read this aloud": the highlighted text is spoken and left as it is.
+                        speaker().speak(toEdit, onFail = { showStatus("No text-to-speech voice on this phone") })
+                        showStatus("Reading it aloud")
+                        return@launch
+                    }
                     // Command Mode: what was said is an instruction for the highlighted text.
                     showStatus("Rewriting…")
                     val rewritten = CommandMode.edit(toEdit, transcript, settings.hindiOutput, credentials) {

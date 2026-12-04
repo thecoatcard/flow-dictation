@@ -1,6 +1,7 @@
 import { SpeechMeter } from './speech-gate';
 import {
   detectAsk,
+  isSpeakRequest,
   type Command,
   type GatewayCleaned,
   type PipelineResult,
@@ -311,6 +312,12 @@ export class Dictation {
     this.commandProbe = null;
     if (!selection.trim())
       return this.finish({ state: 'error', message: 'Select some text first' });
+    if (isSpeakRequest(instruction)) {
+      // "Read this aloud": the selection is spoken and left as it is.
+      if (this.d.speak?.(selection) === false)
+        return this.finish({ state: 'error', message: 'No voice available to read it' });
+      return this.finish({ state: 'done', message: 'Reading it aloud' });
+    }
     this.state = 'cleaning';
     const t1 = this.d.now();
     const edited = await this.d.command?.(selection, instruction, appId);
