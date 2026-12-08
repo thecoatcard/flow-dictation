@@ -77,6 +77,8 @@ class MainActivity : Activity() {
     private var pendingUpdate: UpdateInfo? = null
     private lateinit var historyList: LinearLayout
     private lateinit var historySearch: EditText
+    private lateinit var homeRecent: LinearLayout
+    private lateinit var languageStatus: TextView
     private lateinit var batteryStatus: TextView
 
     private companion object {
@@ -89,6 +91,8 @@ class MainActivity : Activity() {
     private val BACKGROUND get() = getColor(R.color.ds_background)
     private val TEXT get() = getColor(R.color.ds_foreground)
     private val MUTED get() = getColor(R.color.ds_muted_foreground)
+    private val FONT_BODY by lazy { android.graphics.Typeface.createFromAsset(assets, "fonts/inter.ttf") }
+    private val FONT_HEAD by lazy { android.graphics.Typeface.createFromAsset(assets, "fonts/outfit.ttf") }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -110,7 +114,7 @@ class MainActivity : Activity() {
         titleView = TextView(this).apply {
             textSize = 22f
             setTextColor(TEXT)
-            typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
+            typeface = FONT_HEAD
             setPadding(8.dp, 0, 0, 0)
         }
         val header = LinearLayout(this).apply {
@@ -198,6 +202,7 @@ class MainActivity : Activity() {
         view.animate().alpha(1f).translationY(0f).setDuration(240).start()
         if (id == "history") renderHistory()
         if (id == "memory") renderMemory()
+        if (id == "home") renderHomeRecent()
         if (id == "usage" || id == "home") loadServerUsage(force = false)
     }
 
@@ -206,7 +211,7 @@ class MainActivity : Activity() {
     private fun page(build: LinearLayout.() -> Unit): ScrollView {
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(20.dp, 0, 20.dp, 40.dp)
+            setPadding(16.dp, 0, 16.dp, 40.dp)
         }
         column.build()
         return ScrollView(this).apply { addView(column) }
@@ -241,7 +246,17 @@ class MainActivity : Activity() {
             }
         }
         setupStatus = mic.label("Show the Flow mic, then tap it to dictate into any text field or ask Flow a question.")
+        languageStatus = mic.label("").apply {
+            setTextColor(getColor(R.color.ds_primary))
+            isClickable = true
+            contentDescription = "Change speech language"
+            background = RippleDrawable(ColorStateList.valueOf(getColor(R.color.ds_shadow)), null, ColorDrawable(getColor(R.color.ds_card)))
+            setOnClickListener { showPage("dictation") }
+        }
         addView(homeDash, LinearLayout.LayoutParams(-1, -2))
+        homeRecent = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.VERTICAL }
+        addView(homeRecent, LinearLayout.LayoutParams(-1, -2))
+        renderHomeRecent()
         renderDashboard()
     }
 
@@ -273,7 +288,7 @@ class MainActivity : Activity() {
         }
         val texts = LinearLayout(this@MainActivity).apply {
             orientation = LinearLayout.VERTICAL
-            addView(TextView(this@MainActivity).apply { text = title; textSize = 17f; setTextColor(TEXT) })
+            addView(TextView(this@MainActivity).apply { text = title; textSize = 17f; setTextColor(TEXT); typeface = FONT_BODY })
             addView(subtitleView)
         }
         val row = LinearLayout(this@MainActivity).apply {
@@ -376,7 +391,11 @@ class MainActivity : Activity() {
         }
         addView(historySearch, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 12.dp })
         val options = section("OPTIONS")
-        options.switchRow("Keep a history of dictations", settings.keepHistory) { settings.keepHistory = it }
+        options.switchRow("Keep a history of dictations", settings.keepHistory) {
+            settings.keepHistory = it
+            renderHistory()
+            renderHomeRecent()
+        }
         options.button("Clear all history") {
             AlertDialog.Builder(this@MainActivity)
                 .setTitle("Clear all history?")
@@ -396,10 +415,13 @@ class MainActivity : Activity() {
         if (entries.isEmpty()) {
             historyList.label(if (historySearch.text.isNotBlank()) "Nothing matches that search."
                 else if (settings.keepHistory) "No dictations yet. Your next ones appear here." else "History is off.")
+            if (::homeRecent.isInitialized) renderHomeRecent()
             return
         }
         entries.take(100).forEach { entry ->
-            val card = historyList.section(DateUtils.getRelativeTimeSpanString(entry.at).toString())
+            val app = appLabel(entry.app)
+            val whenText = DateUtils.getRelativeTimeSpanString(entry.at).toString()
+            val card = historyList.section(if (app.isBlank()) whenText else "$whenText · $app")
             card.label(entry.text)
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             row.smallButton("Copy") {
@@ -411,6 +433,51 @@ class MainActivity : Activity() {
             row.smallButton("Delete") { HistoryStore.get(this).remove(entry.id); renderHistory() }
             card.addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 6.dp })
         }
+        if (::homeRecent.isInitialized) renderHomeRecent()
+    }
+
+    private fun appLabel(packageName: String): String {
+        if (packageName.isBlank()) return ""
+        return runCatching {
+            val info = packageManager.getApplicationInfo(packageName, 0)
+            packageManager.getApplicationLabel(info).toString()
+        }.getOrElse { packageName.substringAfterLast('.') }
+    }
+
+    /** Recent transcripts are local history, never sample content. */
+    private fun renderHomeRecent() {
+        if (!::homeRecent.isInitialized) return
+        homeRecent.removeAllViews()
+        val card = homeRecent.section("RECENT DICTATIONS")
+        val entries = if (settings.keepHistory) HistoryStore.get(this).search("").take(3) else emptyList()
+        if (entries.isEmpty()) {
+            card.label(if (settings.keepHistory) "No local dictations yet. Your next transcript will appear here."
+                else "History is off. Turn it on in History to save transcripts on this phone.")
+        } else {
+            entries.forEachIndexed { index, entry ->
+                val title = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+                val app = appLabel(entry.app).ifBlank { "Dictation" }
+                title.addView(TextView(this@MainActivity).apply {
+                    text = app
+                    textSize = 14f
+                    setTextColor(TEXT)
+                    typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
+                }, LinearLayout.LayoutParams(0, -2, 1f))
+                title.addView(TextView(this@MainActivity).apply {
+                    text = DateUtils.getRelativeTimeSpanString(entry.at).toString()
+                    textSize = 12f
+                    setTextColor(MUTED)
+                })
+                card.addView(title, LinearLayout.LayoutParams(-1, -2).apply { topMargin = if (index == 0) 4.dp else 12.dp })
+                card.label(entry.text.take(160) + if (entry.text.length > 160) "…" else "", 14f)
+                card.button("Copy transcript") {
+                    (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager)
+                        .setPrimaryClip(ClipData.newPlainText("Flow dictation", entry.text))
+                    toast("Copied transcript.")
+                }
+            }
+        }
+        card.button("See all history") { showPage("history") }
     }
 
     /** Lets the user correct an entry, then offers to add the words they changed to the dictionary. */
@@ -1055,6 +1122,11 @@ class MainActivity : Activity() {
         val minutes = used.audioSeconds / 60
         val cost = used.audioSeconds / 3600 * settings.sttUsdPerHour
         usageText.text = "${used.dictations} dictations · ${"%.1f".format(minutes)} minutes of speech · about US$${"%.2f".format(cost)} for transcription (cleanup cost not counted)."
+        if (::languageStatus.isInitialized) {
+            val speech = Languages.all.firstOrNull { it.code == settings.language }?.label ?: "Auto-detect"
+            languageStatus.text = "Speech language · $speech  ›"
+            languageStatus.contentDescription = "Speech language: $speech. Tap to change."
+        }
     }
 
     private val Int.dp: Int get() = (this * resources.displayMetrics.density).toInt()
@@ -1094,6 +1166,7 @@ class MainActivity : Activity() {
     private fun LinearLayout.label(text: String, size: Float = 15f): TextView = TextView(this@MainActivity).also {
         it.text = text
         it.textSize = size
+        it.typeface = FONT_BODY
         it.setTextColor(if (size >= 18f) TEXT else MUTED)
         it.setPadding(0, 8.dp, 0, 6.dp)
         addView(it)
@@ -1102,6 +1175,7 @@ class MainActivity : Activity() {
     private fun LinearLayout.button(text: String, primary: Boolean = false, action: () -> Unit): Button = Button(this@MainActivity).also {
         it.text = text
         it.isAllCaps = false
+        it.typeface = FONT_BODY
         it.setTextColor(getColor(if (primary) R.color.ds_primary_foreground else R.color.ds_secondary_foreground))
         val shape = if (primary) GradientDrawable(GradientDrawable.Orientation.TL_BR,
             intArrayOf(getColor(R.color.ds_primary), getColor(R.color.ds_primary_glow)))

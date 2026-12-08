@@ -8,10 +8,10 @@
     <color name="ds_primary">#2563EB</color>
     <color name="ds_primary_foreground">#FFFFFF</color>
     <color name="ds_primary_glow">#3C83F6</color>
-    <color name="ds_secondary">#F3F5F7</color>
+    <color name="ds_secondary">#F8FAFC</color>
     <color name="ds_secondary_foreground">#0F172A</color>
-    <color name="ds_muted">#F3F5F6</color>
-    <color name="ds_muted_foreground">#65758B</color>
+    <color name="ds_muted">#F1F5F9</color>
+    <color name="ds_muted_foreground">#475569</color>
     <color name="ds_accent">#ECF0F4</color>
     <color name="ds_accent_foreground">#0F1729</color>
     <color name="ds_destructive">#EF4343</color>
@@ -22,8 +22,8 @@
     <color name="ds_warning_foreground">#0D0D0D</color>
     <color name="ds_info">#0DA2E7</color>
     <color name="ds_info_foreground">#FFFFFF</color>
-    <color name="ds_border">#E1E7EF</color>
-    <color name="ds_input">#E1E7EF</color>
+    <color name="ds_border">#E2E8F0</color>
+    <color name="ds_input">#E2E8F0</color>
     <color name="ds_ring">#2463EB</color>
     <color name="ds_error_text">#B91C1C</color>
     <color name="ds_shadow">#1A2463EB</color>

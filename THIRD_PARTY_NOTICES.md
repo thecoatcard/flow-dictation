@@ -15,6 +15,8 @@ Flow's original source code is licensed under the MIT License in [LICENSE](LICEN
 
 The desktop app bundles [Inter](https://github.com/google/fonts/tree/main/ofl/inter) and [Outfit](https://github.com/google/fonts/tree/main/ofl/outfit) WOFF2 font subsets reused from the sibling AiMagic Flow app. Both use SIL Open Font License 1.1. Their full notices are in `apps/desktop/assets/fonts/inter-OFL.txt` and `apps/desktop/assets/fonts/outfit-OFL.txt`.
 
+The Android app also bundles Inter and Outfit under `apps/android/app/src/main/assets/fonts/`; their SIL Open Font License notices are beside the font files.
+
 ## Android
 
 | Package | License |
