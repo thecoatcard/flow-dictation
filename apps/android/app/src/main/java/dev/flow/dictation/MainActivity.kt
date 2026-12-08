@@ -108,15 +108,15 @@ class MainActivity : Activity() {
             setOnClickListener { goBack() }
         }
         titleView = TextView(this).apply {
-            textSize = 24f
+            textSize = 22f
             setTextColor(TEXT)
-            typeface = android.graphics.Typeface.DEFAULT_BOLD
-            setPadding(6.dp, 0, 0, 0)
+            typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
+            setPadding(8.dp, 0, 0, 0)
         }
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(8.dp, 28.dp, 20.dp, 10.dp)
+            setPadding(16.dp, 14.dp, 20.dp, 14.dp)
             addView(backButton)
             addView(titleView)
         }
@@ -130,7 +130,7 @@ class MainActivity : Activity() {
         }
 
         buildPages()
-        pages["home"] = "Flow" to homePage()
+        pages["home"] = "Flow Dictation" to homePage()
         pages["settings"] = "Settings" to settingsPage()
         setContentView(main)
         val restored = savedInstanceState?.getString("page")
@@ -154,17 +154,18 @@ class MainActivity : Activity() {
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setBackgroundColor(getColor(R.color.ds_card))
-            elevation = 8.dp.toFloat()
-            setPadding(4.dp, 6.dp, 4.dp, 6.dp)
+            elevation = 10.dp.toFloat()
+            setPadding(8.dp, 8.dp, 8.dp, 8.dp)
         }
         TABS.forEach { id ->
             val label = TextView(this).apply {
                 text = TAB_LABELS.getValue(id)
                 textSize = 12.5f
                 gravity = Gravity.CENTER
-                setPadding(0, 10.dp, 0, 10.dp)
+                setPadding(0, 12.dp, 0, 12.dp)
+                minHeight = 48.dp
                 isClickable = true
-                background = RippleDrawable(ColorStateList.valueOf(getColor(R.color.ds_shadow)), null, ColorDrawable(getColor(R.color.ds_card)))
+                background = GradientDrawable().apply { cornerRadius = 14.dp.toFloat() }
                 setOnClickListener { showPage(id) }
             }
             navButtons[id] = label
@@ -176,7 +177,11 @@ class MainActivity : Activity() {
     private fun paintNav(active: String) = navButtons.forEach { (id, view) ->
         val on = id == active
         view.setTextColor(getColor(if (on) R.color.ds_primary else R.color.ds_muted_foreground))
-        view.typeface = if (on) android.graphics.Typeface.DEFAULT_BOLD else android.graphics.Typeface.DEFAULT
+        view.typeface = android.graphics.Typeface.create(if (on) "sans-serif-medium" else "sans-serif", android.graphics.Typeface.NORMAL)
+        view.background = GradientDrawable().apply {
+            setColor(getColor(if (on) R.color.ds_secondary else android.R.color.transparent))
+            cornerRadius = 14.dp.toFloat()
+        }
     }
 
     private fun showPage(id: String) {
@@ -211,25 +216,32 @@ class MainActivity : Activity() {
 
     private fun homePage() = page {
         status = label("")
+        status.textSize = 13f
+        status.setPadding(14.dp, 10.dp, 14.dp, 10.dp)
+        status.background = GradientDrawable().apply {
+            setColor(getColor(R.color.ds_secondary))
+            cornerRadius = 14.dp.toFloat()
+        }
         homeDash = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.VERTICAL }
-        addView(homeDash, LinearLayout.LayoutParams(-1, -2))
-        val mic = section("FLOATING MIC")
-        bubbleButton = mic.button("Show floating mic", primary = true) {
+        val mic = section("READY TO DICTATE")
+        mic.label("Your voice, captured and ready to use.", 15f)
+        bubbleButton = mic.button("Show Flow mic", primary = true) {
             if (FlowBubbleService.active != null) {
                 FlowBubbleService.stopByUser(this@MainActivity)
-                setupStatus.text = "Floating mic stopped. It stays off until you start it again."
-                bubbleButton.text = "Show floating mic"
+                setupStatus.text = "Floating mic hidden. Show it again whenever you’re ready."
+                bubbleButton.text = "Show Flow mic"
             } else if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED &&
                 Settings.canDrawOverlays(this@MainActivity)) {
                 settings.bubbleEnabled = true
                 startForegroundService(Intent(this@MainActivity, FlowBubbleService::class.java))
-                setupStatus.text = "Floating mic is on. It keeps running until you stop it."
-                bubbleButton.text = "Stop floating mic"
+                setupStatus.text = "Your Flow mic is ready over other apps. Tap it to begin speaking."
+                bubbleButton.text = "Hide Flow mic"
             } else {
                 setupStatus.text = "Allow microphone and floating bubble first (Settings, Permissions)."
             }
         }
-        setupStatus = mic.label("Tap it to dictate into a text field, or anywhere else to ask Flow a question. It comes back after a restart.")
+        setupStatus = mic.label("Show the Flow mic, then tap it to dictate into any text field or ask Flow a question.")
+        addView(homeDash, LinearLayout.LayoutParams(-1, -2))
         renderDashboard()
     }
 
@@ -1035,7 +1047,7 @@ class MainActivity : Activity() {
         permission.text = if (mic) "✓ Microphone allowed" else "Allow microphone"
         overlayPermission.text = if (overlay) "✓ Floating bubble allowed" else "Allow floating bubble"
         accessPermission.text = if (access) "✓ Text insertion allowed" else "Allow text insertion"
-        bubbleButton.text = if (FlowBubbleService.active != null) "Stop floating mic" else "Show floating mic"
+        bubbleButton.text = if (FlowBubbleService.active != null) "Hide Flow mic" else "Show Flow mic"
         val unrestricted = (getSystemService(POWER_SERVICE) as PowerManager).isIgnoringBatteryOptimizations(packageName)
         batteryStatus.text = if (unrestricted) "✓ Android lets Flow run in the background." else "Android may close Flow in the background."
         batteryStatus.setTextColor(getColor(if (unrestricted) R.color.ds_success_text else R.color.ds_warning_text))
@@ -1050,16 +1062,21 @@ class MainActivity : Activity() {
     private fun LinearLayout.section(title: String): LinearLayout {
         val card = LinearLayout(this@MainActivity).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(16.dp, 12.dp, 16.dp, 18.dp)
+            setPadding(18.dp, 16.dp, 18.dp, 18.dp)
             background = GradientDrawable().apply {
                 setColor(getColor(R.color.ds_card))
                 cornerRadius = 18.dp.toFloat()
                 setStroke(1.dp, getColor(R.color.ds_border))
             }
-            elevation = 2.dp.toFloat()
+            elevation = 1.dp.toFloat()
         }
-        card.label(title, 18f)
-        addView(card, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 18.dp })
+        val heading = title.lowercase().split(Regex("\\s+")).joinToString(" ") { it.replaceFirstChar(Char::uppercase) }
+        card.label(heading, 17f).apply {
+            setTextColor(TEXT)
+            typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
+            setPadding(0, 2.dp, 0, 8.dp)
+        }
+        addView(card, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 14.dp })
         return card
     }
 
@@ -1078,7 +1095,7 @@ class MainActivity : Activity() {
         it.text = text
         it.textSize = size
         it.setTextColor(if (size >= 18f) TEXT else MUTED)
-        it.setPadding(0, 15.dp, 0, 7.dp)
+        it.setPadding(0, 8.dp, 0, 6.dp)
         addView(it)
     }
 
@@ -1090,14 +1107,15 @@ class MainActivity : Activity() {
             intArrayOf(getColor(R.color.ds_primary), getColor(R.color.ds_primary_glow)))
             else GradientDrawable().apply { setColor(getColor(R.color.ds_secondary)) }
         shape.apply {
-            cornerRadius = 10.dp.toFloat()
+            cornerRadius = 14.dp.toFloat()
             if (!primary) setStroke(1.dp, getColor(R.color.ds_border))
         }
         it.background = RippleDrawable(ColorStateList.valueOf(
             getColor(R.color.ds_shadow)), shape, null)
-        if (primary) it.elevation = 3.dp.toFloat()
+        if (primary) it.elevation = 2.dp.toFloat()
         it.setOnClickListener { action() }
-        addView(it, LinearLayout.LayoutParams(-1, 48.dp).apply { topMargin = 8.dp })
+        it.minimumHeight = 52.dp
+        addView(it, LinearLayout.LayoutParams(-1, 52.dp).apply { topMargin = 10.dp })
     }
 
     /** Pill-style single choice, like the desktop settings' segmented control. */

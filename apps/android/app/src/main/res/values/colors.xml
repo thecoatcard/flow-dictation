@@ -4,12 +4,12 @@
     <color name="ds_background">#FCFCFD</color>
     <color name="ds_card">#FFFFFF</color>
     <color name="ds_popover">#FFFFFF</color>
-    <color name="ds_foreground">#0F1729</color>
-    <color name="ds_primary">#2463EB</color>
+    <color name="ds_foreground">#0F172A</color>
+    <color name="ds_primary">#2563EB</color>
     <color name="ds_primary_foreground">#FFFFFF</color>
     <color name="ds_primary_glow">#3C83F6</color>
     <color name="ds_secondary">#F3F5F7</color>
-    <color name="ds_secondary_foreground">#0F1729</color>
+    <color name="ds_secondary_foreground">#0F172A</color>
     <color name="ds_muted">#F3F5F6</color>
     <color name="ds_muted_foreground">#65758B</color>
     <color name="ds_accent">#ECF0F4</color>
