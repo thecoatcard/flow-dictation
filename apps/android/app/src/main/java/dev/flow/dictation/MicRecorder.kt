@@ -25,6 +25,7 @@ class MicRecorder {
     @Volatile private var record: AudioRecord? = null
     private var worker: Job? = null
     @Volatile private var running = false
+    private val recordLock = Any()
 
     /** Opens and starts a recorder, trying each audio source in turn. Returns null when none can start. */
     @Suppress("MissingPermission") // FlowBubbleService checks RECORD_AUDIO immediately before start.
@@ -48,30 +49,53 @@ class MicRecorder {
     fun start(scope: CoroutineScope, onChunk: (ByteArray, Int) -> Unit, onError: () -> Unit) {
         check(record == null) { "Microphone is already active." }
         val first = checkNotNull(open()) { "Could not open microphone." }
-        record = first
-        running = true
+        synchronized(recordLock) {
+            record = first
+            running = true
+        }
         worker = scope.launch(Dispatchers.IO) {
             val chunk = ByteArray(3_200)
             var current: AudioRecord? = first
             var failures = 0
+            var pendingByte: Byte? = null
             try {
                 while (running) {
                     val live = current
                     val count = if (live == null) -1 else live.read(chunk, 0, chunk.size)
                     if (count > 0) {
                         failures = 0
-                        onChunk(chunk, count)
+                        // AudioRecord can return a partial byte count. Preserve a trailing low/high byte across
+                        // reads so every emitted frame remains aligned to a complete PCM16 sample.
+                        val carry = pendingByte
+                        val total = count + if (carry == null) 0 else 1
+                        val aligned = total and 1.inv()
+                        if (aligned > 0) {
+                            if (carry == null && aligned == count) {
+                                onChunk(chunk, aligned)
+                            } else {
+                                val frame = ByteArray(aligned)
+                                var offset = 0
+                                if (carry != null) frame[offset++] = carry
+                                val copied = minOf(count, aligned - offset)
+                                System.arraycopy(chunk, 0, frame, offset, copied)
+                                onChunk(frame, aligned)
+                            }
+                        }
+                        pendingByte = if (total != aligned) chunk[count - 1] else null
                     } else if (count < 0 && running) {
                         // The microphone was taken away. Reopen it instead of ending the dictation.
                         if (++failures > MAX_RECOVERIES) throw IllegalStateException("Microphone disconnected.")
-                        if (live != null) { runCatching { live.stop() }; live.release() }
+                        if (live != null && detach(live)) release(live)
                         current = null
                         delay(150L * failures)
                         if (!running) return@launch
                         val next = open()
-                        if (next != null && !running) { next.release(); return@launch }
-                        current = next
-                        if (next != null) record = next
+                        if (next != null) {
+                            val installed = synchronized(recordLock) {
+                                if (!running) false else { record = next; true }
+                            }
+                            if (installed) current = next else { release(next); return@launch }
+                        }
                     } else if (count == 0) {
                         delay(10)
                     }
@@ -83,14 +107,25 @@ class MicRecorder {
     }
 
     suspend fun stop() {
-        val recorder = record ?: return
-        record = null
-        running = false
+        val recorder = synchronized(recordLock) {
+            running = false
+            record.also { record = null }
+        }
         withContext(Dispatchers.IO) {
-            try { recorder.stop() } catch (_: Exception) { }
+            recorder?.let { runCatching { it.stop() } }
             worker?.join()
             worker = null
-            recorder.release()
+            recorder?.release()
         }
+    }
+
+    /** Takes ownership of a recorder only if it is still the active one. */
+    private fun detach(candidate: AudioRecord): Boolean = synchronized(recordLock) {
+        if (record !== candidate) false else { record = null; true }
+    }
+
+    private fun release(recorder: AudioRecord) {
+        runCatching { recorder.stop() }
+        runCatching { recorder.release() }
     }
 }

@@ -37,7 +37,7 @@ Both apps update themselves from the latest release on this page. The Windows ap
 ## Releases
 
 - [Latest release](https://github.com/thecoatcard/flow-dictation/releases/latest): one page with the Windows installer, the Android APK and the source code. For the phone build, follow the [Android guide](docs/android.md).
-- [Android 0.1.34 APK](https://github.com/thecoatcard/flow-dictation/releases/download/v0.1.41/Flow-Android-0.1.34.apk) · [SHA-256 checksum](https://github.com/thecoatcard/flow-dictation/releases/download/v0.1.41/Flow-Android-0.1.34.apk.sha256)
+- [Android 0.1.35 APK](https://github.com/thecoatcard/flow-dictation/releases/download/v0.1.42/Flow-Android-0.1.35.apk) · [SHA-256 checksum](https://github.com/thecoatcard/flow-dictation/releases/download/v0.1.42/Flow-Android-0.1.35.apk.sha256)
 - [Windows setup installer](https://github.com/thecoatcard/flow-dictation/releases/download/v0.1.40/Flow.Setup.0.0.31.exe) · [SHA-256 checksum](https://github.com/thecoatcard/flow-dictation/releases/download/v0.1.40/Flow.Setup.0.0.31.exe.sha256)
 
 To download the installer from PowerShell with the [GitHub CLI](https://cli.github.com/) instead of a browser:

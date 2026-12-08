@@ -284,6 +284,11 @@ data class LiveCleaned(val source: String, val text: String?)
 
 /** How long to wait for the gateway's cleaned text once it has said it started. Past this the app cleans it itself. */
 private const val CLEANED_WAIT_MS = 3_000L
+private const val LIVE_CONNECT_TIMEOUT_MS = 8_000L
+private const val LIVE_COLD_START_TIMEOUT_MS = 30_000L
+private const val LIVE_SESSION_RETRIES = 1
+private const val LIVE_SESSION_RETRY_DELAY_MS = 650L
+private const val MAX_QUEUED_AUDIO_BYTES = 512L * 1024L
 
 class GeminiLiveTranscriber(
     private val credentials: GatewayCredentials,
@@ -410,7 +415,7 @@ class GeminiLiveTranscriber(
         })
 
         try {
-            withTimeout(7_000) { readyNow.await() }
+            withTimeout(liveConnectionTimeoutMs()) { readyNow.await() }
             Log.i("FlowTiming", "live_setup_ms=${SystemClock.elapsedRealtime() - setupStart}")
         } catch (error: Exception) {
             if (error is kotlinx.coroutines.TimeoutCancellationException) {
@@ -432,14 +437,29 @@ class GeminiLiveTranscriber(
         )
         val idempotencyKey = UUID.randomUUID().toString()
         var current = activeCredentials
-        var result = requestLiveSession(url, body, idempotencyKey, current.accessToken)
-        if (result.code == 401) {
-            val refreshed = GatewayAuthClient.refreshCredentials(current)
-            if (refreshed != null) {
-                activeCredentials = refreshed
-                current = refreshed
-                result = requestLiveSession(url, body, idempotencyKey, current.accessToken)
+        var result: HttpResult
+        var attempt = 0
+        var refreshedSession = false
+        while (true) {
+            result = try {
+                requestLiveSession(url, body, idempotencyKey, current.accessToken)
+            } catch (error: IOException) {
+                if (attempt++ >= LIVE_SESSION_RETRIES) throw error
+                delay(LIVE_SESSION_RETRY_DELAY_MS * attempt)
+                continue
             }
+            if (result.code == 401 && !refreshedSession) {
+                refreshedSession = true
+                val refreshed = GatewayAuthClient.refreshCredentials(current)
+                if (refreshed != null) {
+                    activeCredentials = refreshed
+                    current = refreshed
+                    continue
+                }
+            }
+            if (result.code !in 500..599 || attempt++ >= LIVE_SESSION_RETRIES) break
+            // Keep the idempotency key when retrying: an upstream timeout must not create a second billable session.
+            delay(LIVE_SESSION_RETRY_DELAY_MS * attempt)
         }
         if (result.code !in 200..299) {
             val detail = when (result.code) {
@@ -471,8 +491,10 @@ class GeminiLiveTranscriber(
             .header("Idempotency-Key", idempotencyKey)
             .post(body.toRequestBody(JSON_MEDIA_TYPE))
             .build()
-        return executeHttp(request, timeoutMs = 7_000)
+        return executeHttp(request, timeoutMs = liveConnectionTimeoutMs())
     }
+
+    private fun liveConnectionTimeoutMs(): Long = if (BackendWarmer.isWarming()) LIVE_COLD_START_TIMEOUT_MS else LIVE_CONNECT_TIMEOUT_MS
 
     private fun handleFrame(
         webSocket: WebSocket,
@@ -570,13 +592,16 @@ class GeminiLiveTranscriber(
     /** Sends raw 16-bit mono 16 kHz PCM audio as binary WebSocket frames. */
     fun sendAudio(pcm: ByteArray, length: Int) {
         if (length <= 0) return
-        val usableLength = length and 1.inv() // 16-bit PCM requires even byte count
-        if (usableLength <= 0) return
+        if (length > pcm.size || length % 2 != 0) throw IOException("Audio frame is not aligned to a PCM16 sample.")
+        val activeSocket = socket ?: throw IOException("Transcription connection closed.")
         val maxChunk = (maxAudioFrameBytes and 1.inv()).coerceAtLeast(2)
         var offset = 0
-        while (offset < usableLength) {
-            val chunk = minOf(maxChunk, usableLength - offset)
-            if (socket?.send(pcm.toByteString(offset, chunk)) != true) {
+        while (offset < length) {
+            val chunk = minOf(maxChunk, length - offset)
+            if (activeSocket.queueSize() + chunk > MAX_QUEUED_AUDIO_BYTES) {
+                throw IOException("Transcription connection is too slow.")
+            }
+            if (!activeSocket.send(pcm.toByteString(offset, chunk))) {
                 throw IOException("Transcription connection closed.")
             }
             offset += chunk
