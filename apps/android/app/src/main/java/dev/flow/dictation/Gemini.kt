@@ -52,10 +52,17 @@ private suspend fun executeHttp(request: Request, timeoutMs: Long): HttpResult {
             }
 
             override fun onResponse(call: Call, response: Response) {
-                response.use {
-                    if (!continuation.isActive) return
-                    continuation.resume(HttpResult(response.code, response.body?.string().orEmpty()))
+                // OkHttp does not call onFailure if the connection drops after headers.
+                val result = try {
+                    response.use {
+                        if (!continuation.isActive) return
+                        HttpResult(response.code, response.body?.string().orEmpty())
+                    }
+                } catch (error: IOException) {
+                    if (continuation.isActive) continuation.resumeWithException(gatewayIoError(error))
+                    return
                 }
+                continuation.resume(result)
             }
         })
     }
@@ -177,6 +184,8 @@ object GatewayAuthClient {
             }
             val refreshed = try {
                 refreshSession(credentials.baseUrl, refresh, installId)
+            } catch (error: kotlinx.coroutines.CancellationException) {
+                throw error
             } catch (_: Exception) {
                 return@withLock null
             }

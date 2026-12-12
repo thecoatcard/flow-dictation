@@ -6,6 +6,8 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.view.View
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import java.io.IOException
 import java.time.Instant
 import java.time.LocalDate
@@ -113,27 +115,34 @@ internal object DashboardLogic {
         "%02d %s, %02d:%02d".format(t.dayOfMonth, t.month.getDisplayName(java.time.format.TextStyle.SHORT, java.util.Locale.ENGLISH), t.hour, t.minute)
     }.getOrDefault(iso.replace('T', ' ').take(16))
 
-    suspend fun load(credentials: GatewayCredentials): DashboardData {
+    suspend fun load(credentials: GatewayCredentials): DashboardData = coroutineScope {
         suspend fun get(path: String, query: String = ""): String? = try {
             val r = GatewayAuthClient.executeAuthorizedGet(credentials, GatewayProtocol.httpUrl(credentials.baseUrl, path) + query, timeoutMs = 10_000)
             if (r.code in 200..299) r.body else null
         } catch (_: IOException) { null }
 
-        val services = get("/v1/usage/services", "?days=30")?.let(::parseServices).orEmpty()
-        val quota = get("/v1/quota")?.let(::parseQuota)?.let { withGatewayUse(it, services) }
-        val start = java.time.LocalDate.now(java.time.ZoneOffset.UTC).withDayOfMonth(1)
+        // Use a single clock reading. The gateway rejects ranges longer than 31 days.
+        val now = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MILLIS)
+        val start = now.atZone(java.time.ZoneOffset.UTC).toLocalDate().withDayOfMonth(1)
             .atStartOfDay(java.time.ZoneOffset.UTC).toInstant()
-        // The server accepts only whole-millisecond UTC times, and Instant.now() can carry microseconds.
-        val end = Instant.now().plusSeconds(60).truncatedTo(java.time.temporal.ChronoUnit.MILLIS)
-        val month = runCatching {
-            GatewayAuthClient.fetchUsageSummary(credentials, start.toString(), end.toString())
-        }.getOrNull()
-        val events = runCatching { GatewayAuthClient.fetchUsageEvents(credentials, limit = 100).events }.getOrDefault(emptyList())
-        if (quota == null && services.isEmpty() && month == null && events.isEmpty()) {
-            // Nothing came back: let the caller show the real reason instead of an empty dashboard.
-            GatewayAuthClient.fetchUsageSummary(credentials, start.toString(), end.toString())
+        val end = maxOf(now, start.plusMillis(1))
+
+        // The reads are independent. Cancel them together when the dashboard closes.
+        val serviceRead = async { get("/v1/usage/services", "?days=30")?.let(::parseServices).orEmpty() }
+        val quotaRead = async { get("/v1/quota")?.let(::parseQuota) }
+        val eventRead = async {
+            try { GatewayAuthClient.fetchUsageEvents(credentials, limit = 100).events }
+            catch (_: IOException) { emptyList() }
         }
-        return DashboardData(quota, services, month, events)
+        val month = try {
+            GatewayAuthClient.fetchUsageSummary(credentials, start.toString(), end.toString())
+        } catch (error: IOException) {
+            // Keep partial data when available. Reuse this failure instead of issuing a fifth call.
+            if (quotaRead.await() == null && serviceRead.await().isEmpty() && eventRead.await().isEmpty()) throw error
+            null
+        }
+        val services = serviceRead.await()
+        DashboardData(quotaRead.await()?.let { withGatewayUse(it, services) }, services, month, eventRead.await())
     }
 }
 
