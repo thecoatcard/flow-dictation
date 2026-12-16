@@ -100,6 +100,13 @@ class GatewayAuthProtocolTest {
     }
 
     @Test fun parsesUsageSummary() {
+        val counts = GatewayProtocol.parseUsageSummaryResponse("""{"request_count":2,"attempt_count":6}""")
+        assertEquals(2L, counts.requestCount)
+        assertEquals(6L, counts.totalEvents)
+        assertEquals(null, counts.requestOutcomes)
+        val outcomes = GatewayProtocol.parseUsageSummaryResponse("""{"request_count":6,"request_outcomes":{"succeeded":2,"failed":1,"cancelled":2,"unresolved":1}}""")
+        assertEquals(66, outcomes.requestOutcomes?.successPercent)
+        assertEquals(null, RequestOutcomes(0, 0, 2, 1).successPercent)
         val usage = GatewayProtocol.parseUsageSummaryResponse(
             """{"from":"2026-12-01T00:00:00Z","to":"2026-12-02T00:00:00Z",
                 "observed":{"event_count":3,"counters":{"input_tokens":100,"output_tokens":40,"total_tokens":140}},

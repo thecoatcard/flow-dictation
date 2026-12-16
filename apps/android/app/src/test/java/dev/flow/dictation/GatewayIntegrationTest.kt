@@ -25,11 +25,11 @@ class GatewayIntegrationTest {
         assertTrue(testGatewayConnection(credentials) {}.contains("Cleanup"))
         assertTrue(GeminiEditor(credentials).edit("Clean punctuation.", "ping", timeoutMs = 10_000).isNotBlank())
         val dashboard = DashboardLogic.load(credentials)
-        assertTrue(dashboard.services.isNotEmpty() && dashboard.quota != null && dashboard.month != null)
+        assertTrue(dashboard.services?.isNotEmpty() == true && dashboard.quota != null && dashboard.month != null)
     }
 
     private val fixtures = mapOf(
-        "/v1/usage/services" to """{"services":[{"service":"dictation","label":"Dictation","requests_today":3}]}""",
+        "/v1/usage/services" to """{"services":[{"service":"dictation","label":"Dictation","requests_today":3,"requests_window":3}]}""",
         "/v1/quota" to """{"plan":"free","used_today":1,"limit":50,"reset_in_seconds":1000}""",
         "/v1/ai/usage" to """{"observed":{"event_count":4,"counters":{"total_tokens":20}}}""",
         "/v1/ai/usage/events" to """{"events":[{"operation":"dictation_cleanup","status":"SUCCEEDED"}]}""",
@@ -54,10 +54,11 @@ class GatewayIntegrationTest {
             val credentials = GatewayCredentials(server.url("/").toString(), "access", "installation")
             suspend fun load() {
                 val data = DashboardLogic.load(credentials)
-                assertEquals(3L, data.quota?.used)
-                assertEquals("Dictation", data.services.single().label)
+                assertEquals(1L, data.quota?.used)
+                assertEquals(49L, data.quota?.remaining)
+                assertEquals("Dictation", data.services!!.single().label)
                 assertEquals(4L, data.month?.observed?.eventCount)
-                assertEquals("dictation_cleanup", data.events.single().operation)
+                assertEquals("dictation_cleanup", data.events!!.single().operation)
             }
             load()
             assertEquals(4, server.requestCount)
@@ -78,6 +79,64 @@ class GatewayIntegrationTest {
                 }
                 sample("dashboard") { load() }
             }
+        }
+    }
+
+    @Test fun monthSummaryUsesLocalBoundaryAndNeverQueriesFuture() = runBlocking {
+        MockWebServer().use { server ->
+            val queries = java.util.concurrent.ConcurrentLinkedQueue<okhttp3.HttpUrl>()
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    if (request.requestUrl?.encodedPath == "/v1/ai/usage") queries.add(requireNotNull(request.requestUrl))
+                    return dashboardReply(request)
+                }
+            }
+            val credentials = GatewayCredentials(server.url("/").toString(), "access", "installation")
+            val kolkata = java.time.ZoneId.of("Asia/Kolkata")
+            val atMidnight = java.time.Instant.parse("2026-11-30T18:30:00Z")
+            val atStart = DashboardLogic.load(credentials, atMidnight, kolkata)
+            assertTrue(atStart.monthJustStarted)
+            assertEquals(null, atStart.month)
+            assertTrue(queries.isEmpty())
+            DashboardLogic.load(credentials, atMidnight.plusMillis(1), kolkata)
+            val india = queries.remove()
+            assertEquals("2026-11-30T18:30:00Z", india.queryParameter("from"))
+            assertEquals("2026-11-30T18:30:00.001Z", india.queryParameter("to"))
+            val beforeNov = java.time.Instant.parse("2026-10-31T22:59:59Z")
+            DashboardLogic.load(credentials, beforeNov, java.time.ZoneId.of("Europe/Berlin"))
+            val berlin = queries.remove()
+            assertEquals("2026-09-30T22:00:00Z", berlin.queryParameter("from"))
+            assertEquals(beforeNov.toString(), berlin.queryParameter("to"))
+            val elapsed = java.time.Duration.between(java.time.Instant.parse(berlin.queryParameter("from")), beforeNov)
+            assertTrue(elapsed > java.time.Duration.ofDays(31))
+            assertTrue(elapsed < java.time.Duration.ofDays(32))
+        }
+    }
+
+    @Test fun dashboardFollowsAuthorizedCursorUntilLocalCutoff() = runBlocking {
+        MockWebServer().use { server ->
+            val pageReads = AtomicInteger()
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    if (request.requestUrl?.encodedPath != "/v1/ai/usage/events") return dashboardReply(request)
+                    assertEquals("Bearer access", request.getHeader("Authorization"))
+                    pageReads.incrementAndGet()
+                    val cursor = request.requestUrl?.queryParameter("cursor")
+                    val sameDay = (1..100).joinToString(",") { """{"event_id":"recent$it","occurred_at":"2026-12-14T22:00:00Z"}""" }
+                    return when (cursor) {
+                        null -> MockResponse().setBody("""{"events":[$sameDay],"next_cursor":"page2"}""")
+                        "page2" -> MockResponse().setBody("""{"events":[{"event_id":"cutoff","occurred_at":"2026-12-08T18:30:00Z"},{"event_id":"before","occurred_at":"2026-12-08T18:29:59Z"}],"next_cursor":"tooOld"}""")
+                        else -> MockResponse().setResponseCode(404)
+                    }
+                }
+            }
+            val credentials = GatewayCredentials(server.url("/").toString(), "access", "installation")
+            val week = DashboardLogic.load(credentials, java.time.Instant.parse("2026-12-15T00:00:00Z"), java.time.ZoneId.of("Asia/Kolkata"))
+            assertEquals(2, pageReads.get())
+            assertEquals(100, week.events!!.size)
+            assertEquals(101, week.week.days.sumOf { it.second })
+            assertEquals(1, week.week.days.first().second)
+            assertTrue(week.week.complete)
         }
     }
 
@@ -131,7 +190,8 @@ class GatewayIntegrationTest {
             val auth = GatewayCredentials(server.url("/").toString(), current, "installation", "refresh",
                 tokenProvider = { current }, onTokensRefreshed = { current = it.accessToken })
             val data = DashboardLogic.load(auth)
-            assertEquals(3L, data.quota?.used)
+            assertEquals(1L, data.quota?.used)
+                assertEquals(49L, data.quota?.remaining)
             assertEquals(4L, data.month?.totalEvents)
             assertEquals(1, refreshes.get())
         }
@@ -149,9 +209,30 @@ class GatewayIntegrationTest {
             server.dispatcher = object : Dispatcher() {
                 override fun dispatch(request: RecordedRequest) = MockResponse().setResponseCode(503)
             }
-            val failure = runCatching { DashboardLogic.load(credentials) }.exceptionOrNull()
-            assertTrue(failure is IOException)
+            val unavailable = DashboardLogic.load(credentials)
+            assertEquals(null, unavailable.events)
+            assertEquals(null, unavailable.services)
+            assertEquals(null, unavailable.month)
+            assertEquals(null, unavailable.quota)
             assertEquals(8, server.requestCount)
+        }
+    }
+
+    @Test fun validEmptyAndMalformedFeedsAreDistinct() = runBlocking {
+        MockWebServer().use { server ->
+            val credentials = GatewayCredentials(server.url("/").toString(), "access", "installation")
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse = when (request.requestUrl?.encodedPath) {
+                    "/v1/usage/services" -> MockResponse().setBody("""{"services":[]}""")
+                    "/v1/ai/usage/events", "/v1/quota" -> MockResponse().setBody("{}")
+                    else -> MockResponse().setBody("""{"observed":{"event_count":0}}""")
+                }
+            }
+            val data = DashboardLogic.load(credentials)
+            assertEquals(emptyList<ServiceUsage>(), data.services)
+            assertEquals(0L, data.month?.totalEvents)
+            assertEquals(null, data.events)
+            assertEquals(null, data.quota)
         }
     }
 

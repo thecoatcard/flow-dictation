@@ -142,10 +142,16 @@ class FlowSettings(context: Context) {
         if (prefs.getString("usage-month", null) != monthKey()) Usage(0, 0.0)
         else Usage(prefs.getInt("usage-count", 0), prefs.getFloat("usage-seconds", 0f).toDouble())
 
-    fun recordUsage(audioSeconds: Double) {
+    fun recordProcessedAudio(audioSeconds: Double) {
+        val now = usage()
+        prefs.edit().putString("usage-month", monthKey()).putInt("usage-count", now.dictations)
+            .putFloat("usage-seconds", (now.audioSeconds + audioSeconds).toFloat()).apply()
+    }
+
+    fun recordInsertedDictation() {
         val now = usage()
         prefs.edit().putString("usage-month", monthKey()).putInt("usage-count", now.dictations + 1)
-            .putFloat("usage-seconds", (now.audioSeconds + audioSeconds).toFloat()).apply()
+            .putFloat("usage-seconds", now.audioSeconds.toFloat()).apply()
     }
 
     var recentApp: String

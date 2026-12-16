@@ -33,6 +33,7 @@ import android.widget.TextView
 import android.widget.Toast
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
@@ -56,6 +57,10 @@ class MainActivity : Activity() {
     private lateinit var homeDash: LinearLayout
     private lateinit var usageDash: LinearLayout
     private var dashboard: DashboardData? = null
+    private var cachedDashboard: DashboardData? = null
+    private val dashRefresh = DashboardRefreshSequence()
+    private var dashJob: Job? = null
+    private var dashInstallation: String? = null
     private var dashStatus = "Loading your usage…"
     private var lastDashLoad = 0L
     private lateinit var apiStatus: TextView
@@ -923,6 +928,11 @@ class MainActivity : Activity() {
     }
 
     private fun handleSignedOut(message: String) {
+        dashRefresh.begin()
+        dashJob?.cancel()
+        dashboard = null
+        dashInstallation = null
+        cachedDashboard = null
         settings.clearSession()
         goToSignIn() // sign-out and expired sessions both land on the sign-in screen
     }
@@ -961,16 +971,17 @@ class MainActivity : Activity() {
 
     private fun renderHome() {
         homeDash.removeAllViews()
-        val data = dashboard
-        val quotaCard = homeDash.section("TODAY'S QUOTA")
+        val data = dashboard.takeIf { dashInstallation == settings.installationId }
+        val quotaCard = homeDash.section("WEB DAILY QUOTA")
         if (data == null) { quotaCard.label(dashStatus); return }
+        if (DashboardFeed.QUOTA in data.stale) quotaCard.label("Refresh failed. Showing last loaded quota.")
         val quota = data.quota
         if (quota != null) {
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
             val ring = QuotaRingView(this).apply {
                 fraction = quota.fraction
-                big = quota.used.toString()
-                small = if (quota.limit != null) "of ${quota.limit} today" else "requests today"
+                big = quota.limit?.let { quota.used.toString() } ?: "Unlimited"
+                small = if (quota.limit != null) "of ${quota.limit} today" else "no daily limit"
             }
             row.addView(ring, LinearLayout.LayoutParams(150.dp, 150.dp))
             val side = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(16.dp, 0, 0, 0) }
@@ -989,50 +1000,87 @@ class MainActivity : Activity() {
             quotaCard.addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 8.dp })
         } else quotaCard.label("Quota is not available right now.")
 
+        if (DashboardFeed.MONTH in data.stale) homeDash.label("Refresh failed. Showing last loaded monthly usage.")
+        if (data.monthJustStarted) homeDash.label("The local month just started. Refresh shortly for usage.")
         val month = data.month
         val tiles = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        tiles.tile(month?.totalEvents?.toString() ?: "–", "requests this month")
-        val tokens = month?.let { it.observed.totalTokens + it.estimated.totalTokens }
-        tiles.tile(tokens?.let(DashboardLogic::compact) ?: "–", "tokens this month")
-        tiles.tile(DashboardLogic.successPercent(data.events)?.let { "$it%" } ?: "–", "succeeded", last = true)
+        tiles.tile((month?.requestCount ?: month?.totalEvents)?.toString() ?: "–",
+            if (month?.requestCount != null) "requests this local month" else "attempts this local month")
+        val tokenUsage = month?.tokenCoverage()
+        val tokenTotals = listOfNotNull(
+            tokenUsage?.observed?.total?.let { "${DashboardLogic.compact(it)} obs." },
+            tokenUsage?.estimated?.total?.let { "${DashboardLogic.compact(it)} est." },
+        )
+        tiles.tile(tokenTotals.joinToString(" / ").ifEmpty { "-" },
+            if (tokenUsage?.partial == true) "partial token usage" else "reported monthly tokens")
+        tiles.tile(month?.requestOutcomes?.successPercent?.let { "$it%" } ?: "–", "succeeded this local month", last = true)
         homeDash.addView(tiles, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 18.dp })
+        if (tokenUsage != null) tokenCoverageNotice(tokenUsage)?.let { homeDash.label(it, 12f) }
 
         val week = homeDash.section("LAST 7 DAYS")
-        val days = DashboardLogic.dailyCounts(data.events, 7, java.time.Instant.now(), java.time.ZoneId.systemDefault())
-        if (days.all { it.second == 0 }) week.label("No requests in the last week. Dictate something and it shows up here.")
-        else {
+        if (DashboardFeed.HISTORY in data.stale) week.label("Refresh failed. Showing last loaded attempt history.")
+        val days = data.week.days
+        if (data.events == null) week.label("Attempt history is unavailable.")
+        else if (!data.week.complete) week.label("Attempt history is incomplete. Counts may be lower than actual usage.")
+        if (days.all { it.second == 0 }) {
+            if (data.week.complete) week.label("No attempts in the last week. Dictate something and it shows up here.")
+        } else {
             week.addView(DayBarsView(this).apply { set(days) }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 8.dp })
-            week.label("${days.sumOf { it.second }} requests in the last 7 days.", 12f)
+            week.label("${days.sumOf { it.second }} recent attempts in the last 7 days.", 12f)
         }
+    }
+
+    private fun tokenCoverageNotice(tokens: TokenCoverage): String? = when {
+        tokens.partial -> "${tokens.missing} attempts lack usage measurements; figures are partial."
+        !tokens.known && (tokens.missing ?: 0) > 0 -> "Token usage unavailable: ${tokens.missing} attempts lack usage measurements."
+        !tokens.known && tokens.missing == null -> "The server did not provide token counts or coverage."
+        !tokens.known -> "No token counts were reported."
+        tokens.missing == null -> "The server did not provide token coverage."
+        tokens.observed.total == null && tokens.estimated.total == null -> "No token total was reported."
+        else -> null
     }
 
     private fun renderUsageCards() {
         usageDash.removeAllViews()
-        val data = dashboard
+        val data = dashboard.takeIf { dashInstallation == settings.installationId }
         if (data == null) { usageDash.section("YOUR USAGE").label(dashStatus); return }
         val apps = usageDash.section("BY APP · LAST 30 DAYS")
-        val used = data.services.filter { it.requests > 0 }
-        if (used.isEmpty()) apps.label("No requests yet.")
+        if (DashboardFeed.SERVICES in data.stale) apps.label("Refresh failed. Showing last loaded app usage.")
+        val used = data.services?.filter { it.requests > 0 }
+        if (used == null) apps.label("App usage is unavailable.")
+        else if (used.isEmpty()) apps.label("No activity yet.")
         else {
             val peak = used.maxOf { it.requests }.coerceAtLeast(1)
             val palette = intArrayOf(R.color.ds_primary, R.color.ds_success, R.color.ds_warning, R.color.ds_info)
             used.sortedByDescending { it.requests }.forEachIndexed { i, s ->
                 val failed = if (s.failed > 0) " · ${s.failed} failed" else ""
-                apps.meterRow(s.label, "${s.requests} requests$failed", s.requests.toFloat() / peak, getColor(palette[i % palette.size]))
+                apps.meterRow(s.label, "${s.requests} ${s.countLabel}$failed", s.requests.toFloat() / peak, getColor(palette[i % palette.size]))
             }
         }
+        if (data.month == null) usageDash.section("TOKENS THIS LOCAL MONTH").label(
+            if (data.monthJustStarted) "The local month just started. Refresh shortly for usage." else "Monthly usage is unavailable.",
+        )
         data.month?.let { month ->
-            val tokenCard = usageDash.section("TOKENS THIS MONTH")
-            val input = month.observed.inputTokens + month.estimated.inputTokens
-            val output = month.observed.outputTokens + month.estimated.outputTokens
-            val peak = maxOf(input, output, 1L)
-            tokenCard.meterRow("Sent", DashboardLogic.compact(input), input.toFloat() / peak)
-            tokenCard.meterRow("Received", DashboardLogic.compact(output), output.toFloat() / peak, getColor(R.color.ds_success))
-            if (month.estimated.eventCount > 0) tokenCard.label("Includes ${month.estimated.eventCount} estimated requests.", 12f)
+            val tokenCard = usageDash.section("TOKENS THIS LOCAL MONTH")
+            if (DashboardFeed.MONTH in data.stale) tokenCard.label("Refresh failed. Showing last loaded monthly usage.")
+            val tokens = month.tokenCoverage()
+            fun showSource(source: String, counts: ReportedTokens) {
+                val measurements = listOfNotNull(
+                    counts.input?.let { "${DashboardLogic.compact(it)} sent" },
+                    counts.output?.let { "${DashboardLogic.compact(it)} received" },
+                    counts.total?.let { "${DashboardLogic.compact(it)} total" },
+                )
+                if (measurements.isNotEmpty()) tokenCard.label("$source: ${measurements.joinToString(", ")}")
+            }
+            showSource("Observed", tokens.observed)
+            showSource("Estimated", tokens.estimated)
+            tokenCoverageNotice(tokens)?.let { tokenCard.label(it, 12f) }
         }
-        val recent = usageDash.section("RECENT REQUESTS")
-        if (data.events.isEmpty()) recent.label("No requests yet. Dictate something and it shows up here.")
-        data.events.take(12).forEach { e ->
+        val recent = usageDash.section("RECENT ATTEMPTS")
+        if (DashboardFeed.HISTORY in data.stale) recent.label("Refresh failed. Showing last loaded recent attempts.")
+        if (data.events == null) recent.label("Recent attempts are unavailable.")
+        else if (data.events.isEmpty()) recent.label("No attempts yet. Dictate something and it shows up here.")
+        data.events.orEmpty().take(12).forEach { e ->
             val good = e.status.equals("SUCCEEDED", ignoreCase = true)
             val bad = e.status.equals("FAILED", ignoreCase = true)
             val line = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, 9.dp, 0, 9.dp) }
@@ -1062,7 +1110,7 @@ class MainActivity : Activity() {
         usageDash = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.VERTICAL }
         addView(usageDash, LinearLayout.LayoutParams(-1, -2))
         button("Refresh usage", primary = true) { loadServerUsage(force = true) }
-        val usage = section("THIS PHONE, THIS MONTH")
+        val usage = section("THIS PHONE, THIS LOCAL MONTH")
         usageText = usage.label("")
         usage.label("Estimated speech price per hour (US$). Adjust it to match your plan.")
         val rate = EditText(this@MainActivity).apply {
@@ -1080,16 +1128,34 @@ class MainActivity : Activity() {
     }
 
     private fun loadServerUsage(force: Boolean = true) {
-        if (!force && dashboard != null && System.currentTimeMillis() - lastDashLoad < 20_000) return
-        scope.launch {
+        if (!force && dashboard != null && dashInstallation == settings.installationId && System.currentTimeMillis() - lastDashLoad < 20_000) return
+        val request = dashRefresh.begin()
+        val installation = settings.installationId
+        fun stillCurrent() = dashRefresh.accepts(request, installation, settings.installationId)
+        dashJob?.cancel()
+        if (dashInstallation != installation) cachedDashboard = null
+        dashboard = null
+        dashStatus = "Loading your usage."
+        renderDashboard()
+        dashJob = scope.launch {
             val saved = withContext(Dispatchers.IO) { settings.gatewayCredentials() }
+            if (!stillCurrent() || (saved != null && saved.installationId != installation)) return@launch
             if (saved == null) { dashStatus = "Sign in to see your usage."; renderDashboard(); return@launch }
             if (dashboard == null) { dashStatus = "Loading your usage…"; renderDashboard() }
             try {
-                dashboard = DashboardLogic.load(saved)
+                val data = DashboardLogic.load(saved)
+                if (!stillCurrent()) return@launch
+                dashboard = data.withCachedUnavailable(cachedDashboard)
+                cachedDashboard = dashboard
+                dashInstallation = saved.installationId
                 lastDashLoad = System.currentTimeMillis()
             } catch (error: Exception) {
-                if (dashboard == null) dashStatus = error.message ?: "Could not load usage."
+                if (error is kotlinx.coroutines.CancellationException) throw error
+                if (!stillCurrent()) return@launch
+                dashStatus = "Could not load usage."
+                dashboard = DashboardData(null, null, null, null, UsageWeek(null, emptyList(), false))
+                    .withCachedUnavailable(cachedDashboard)
+                dashInstallation = saved.installationId
             }
             renderDashboard()
         }

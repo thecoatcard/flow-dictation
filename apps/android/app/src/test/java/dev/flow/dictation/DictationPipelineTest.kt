@@ -7,6 +7,22 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DictationPipelineTest {
+    @Test fun completedBlankContributesDurationButNotADictation() {
+        assertTrue(countsAsProcessedAudio("", turnCompleted = true, failed = false))
+        assertFalse(countsAsProcessedAudio("", turnCompleted = false, failed = false))
+        assertFalse(countsAsProcessedAudio("partial", turnCompleted = true, failed = true))
+        assertTrue(countsAsProcessedAudio("settled words", turnCompleted = false, failed = false))
+        assertFalse(commitDictation("", { error("no insert") }, { error("no dictation count") }))
+    }
+
+    @org.junit.Test fun countsOnlySuccessfulNonblankInsertions() {
+        var count = 0
+        org.junit.Assert.assertFalse(commitDictation(" ", { error("blank text should not be inserted") }, { count++ }))
+        org.junit.Assert.assertFalse(commitDictation("could only copy", { false }, { count++ }))
+        org.junit.Assert.assertTrue(commitDictation("dictated text", { it == "dictated text" }, { count++ }))
+        org.junit.Assert.assertEquals(1, count)
+    }
+
     private fun preferences(level: CleanupLevel) = DictationPreferences(
         level, Tone.CASUAL, listOf("Spring Boot"), "Concise.", mapOf("my email" to "me@example.com")
     )

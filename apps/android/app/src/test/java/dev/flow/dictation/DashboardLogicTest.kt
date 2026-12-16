@@ -3,6 +3,8 @@ package dev.flow.dictation
 import java.time.Instant
 import java.time.ZoneOffset
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Test
 
@@ -17,15 +19,6 @@ class DashboardLogicTest {
         assertEquals(0.25f, q.fraction)
         assertEquals(150L, q.remaining)
         assertEquals(4000L, q.resetInSeconds)
-    }
-
-    @Test
-    fun appRequestsCountTowardsTodaysQuota() {
-        val quota = QuotaInfo("premium", used = 0, limit = 1000, resetInSeconds = 86_400)
-        val services = listOf(ServiceUsage("Dictation", 9, 3, 0, 0), ServiceUsage("Flow", 4, 2, 0, 0))
-        assertEquals(5L, DashboardLogic.withGatewayUse(quota, services).used)
-        // The older web API count wins when it is larger.
-        assertEquals(7L, DashboardLogic.withGatewayUse(quota.copy(used = 7), services).used)
     }
 
     @Test
@@ -44,8 +37,8 @@ class DashboardLogicTest {
     @Test
     fun servicesAreParsedWithTokens() {
         val raw = """{"days":30,"services":[{"service":"dictation","label":"Dictation","requests_window":12,"requests_today":3,
-            "failed":1,"observed_tokens":100,"estimated_tokens":20},{"service":"web"}]}"""
-        val list = DashboardLogic.parseServices(raw)
+            "failed":1,"observed_tokens":100,"estimated_tokens":20},{"service":"web","requests_window":0}]}"""
+        val list = DashboardLogic.parseServices(raw)!!
         assertEquals(2, list.size)
         assertEquals(ServiceUsage("Dictation", 12, 3, 1, 120), list[0])
         assertEquals("web", list[1].label)
@@ -53,9 +46,59 @@ class DashboardLogicTest {
     }
 
     @Test
+    fun monthlyTokenCoverageDoesNotInventZerosOrMixSources() {
+        fun coverage(raw: String) = GatewayProtocol.parseUsageSummaryResponse(raw).tokenCoverage()
+        val missingOnly = coverage("""{"missing":{"event_count":4}}""")
+        assertFalse(missingOnly.known)
+        assertEquals(4L, missingOnly.missing)
+        assertNull(missingOnly.observed.total)
+        val mixed = coverage("""{"observed":{"event_count":1,"counters":{"input_tokens":2,"total_tokens":8}},"estimated":{"event_count":1,"counters":{"total_tokens":3}},"missing":{"event_count":1}}""")
+        assertTrue(mixed.partial)
+        assertEquals(8L, mixed.observed.total)
+        assertEquals(3L, mixed.estimated.total)
+        assertNull(mixed.observed.output)
+        val zero = coverage("""{"observed":{"event_count":1,"counters":{"total_tokens":0}},"missing":{"event_count":0}}""")
+        assertTrue(zero.known)
+        assertFalse(zero.partial)
+        assertEquals(0L, zero.observed.total)
+        val legacy = coverage("""{"observed":{"event_count":1,"counters":{"input_tokens":5}}}""")
+        assertEquals(5L, legacy.observed.input)
+        assertNull(legacy.observed.total)
+        assertNull(legacy.missing)
+    }
+
+    @Test
+    fun failedFeedsOnlyUseExplicitlyStaleCacheAndFreshZerosWin() {
+        val past = DashboardData(QuotaInfo("free", 9, 50, null), emptyList(), null, emptyList(),
+            UsageWeek(emptyList(), emptyList(), true))
+        val failed = DashboardData(null, null, null, null, UsageWeek(null, emptyList(), false))
+        assertEquals(failed, failed.withCachedUnavailable(null))
+        val result = failed.copy(quota = QuotaInfo("free", 0, 50, null), services = emptyList())
+            .withCachedUnavailable(past)
+        assertEquals(0L, result.quota?.used)
+        assertEquals(emptyList<ServiceUsage>(), result.services)
+        assertEquals(setOf(DashboardFeed.HISTORY), result.stale)
+        assertEquals(past.week, result.week)
+        assertNull(result.month)
+    }
+
+    @Test
+    fun refreshRejectsOlderResultsAndOtherInstallations() {
+        val refresh = DashboardRefreshSequence()
+        val older = refresh.begin()
+        val latest = refresh.begin()
+        assertTrue(refresh.accepts(latest, "a", "a"))
+        assertFalse(refresh.accepts(older, "a", "a"))
+        assertFalse(refresh.accepts(latest, "a", "b"))
+        refresh.begin() // sign-out invalidates even an otherwise matching late callback
+        assertFalse(refresh.accepts(latest, "a", "a"))
+    }
+
+    @Test
     fun badJsonGivesNothing() {
         assertNull(DashboardLogic.parseQuota("not json"))
-        assertEquals(emptyList<ServiceUsage>(), DashboardLogic.parseServices("not json"))
+        assertNull(DashboardLogic.parseServices("not json"))
+        assertEquals(emptyList<ServiceUsage>(), DashboardLogic.parseServices("""{"services":[]}"""))
     }
 
     @Test

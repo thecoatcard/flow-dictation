@@ -52,14 +52,25 @@ data class UsageBucket(
     val audioInputDurationMs: Long get() = counters["audio_input_duration_ms"] ?: 0L
 }
 
+data class RequestOutcomes(val succeeded: Long, val failed: Long, val cancelled: Long, val unresolved: Long) {
+    val successPercent: Int? get() {
+        val completed = succeeded.toDouble() + failed
+        return if (completed == 0.0) null else (100.0 * succeeded / completed).toInt()
+    }
+}
+
 data class UsageSummaryResponse(
     val from: String,
     val to: String,
     val observed: UsageBucket,
     val estimated: UsageBucket,
     val missingEventCount: Long,
+    val requestCount: Long? = null,
+    val attemptCount: Long? = null,
+    val requestOutcomes: RequestOutcomes? = null,
+    val missingBreakdownAvailable: Boolean = true,
 ) {
-    val totalEvents: Long get() = observed.eventCount + estimated.eventCount + missingEventCount
+    val totalEvents: Long get() = attemptCount ?: (observed.eventCount + estimated.eventCount + missingEventCount)
 }
 
 data class UsageEventMetrics(
@@ -442,26 +453,33 @@ object GatewayProtocol {
 
     fun parseUsageSummaryResponse(raw: String): UsageSummaryResponse {
         val obj = SimpleJson.parseObject(raw) ?: throw IOException("Usage summary response was invalid.")
+        if (listOf("observed", "estimated", "missing").none { obj.obj(it)?.long("event_count")?.let { n -> n >= 0 } == true } && obj.long("request_count")?.let { it >= 0 } != true) throw IOException("Usage summary response was invalid.")
         val from = obj.string("from").orEmpty()
         val to = obj.string("to").orEmpty()
         val observed = parseUsageBucket(obj.obj("observed"))
         val estimated = parseUsageBucket(obj.obj("estimated"))
-        val missingCount = obj.obj("missing")?.long("event_count") ?: 0L
+        val missingCount = obj.obj("missing")?.long("event_count")?.takeIf { it >= 0 }
+        val o = obj.obj("request_outcomes")
+        val counts = listOf("succeeded", "failed", "cancelled", "unresolved").map { field -> o?.long(field)?.takeIf { it >= 0 } }
         return UsageSummaryResponse(
             from = from,
             to = to,
             observed = observed,
             estimated = estimated,
-            missingEventCount = missingCount,
+            missingEventCount = missingCount ?: 0L,
+            missingBreakdownAvailable = missingCount != null,
+            requestCount = obj.long("request_count")?.takeIf { it >= 0 },
+            attemptCount = obj.long("attempt_count")?.takeIf { it >= 0 },
+            requestOutcomes = if (counts.all { it != null }) RequestOutcomes(counts[0]!!, counts[1]!!, counts[2]!!, counts[3]!!) else null,
         )
     }
 
     fun parseUsageEventsResponse(raw: String): UsageEventsResponse {
         val obj = SimpleJson.parseObject(raw) ?: throw IOException("Usage events response was invalid.")
-        val rawEvents = obj.list("events") ?: emptyList()
+        val rawEvents = obj.list("events") ?: throw IOException("Usage events response was invalid.")
         val events = rawEvents.mapNotNull { entry ->
             @Suppress("UNCHECKED_CAST")
-            val item = entry as? Map<String, Any?> ?: return@mapNotNull null
+            val item = entry as? Map<String, Any?> ?: throw IOException("Usage event was invalid.")
             val usageObj = item.obj("usage")
             val usage = usageObj?.let { u ->
                 val source = u.string("source").orEmpty()

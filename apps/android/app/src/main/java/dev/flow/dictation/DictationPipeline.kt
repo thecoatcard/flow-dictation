@@ -372,3 +372,14 @@ object DictationPipeline {
         return lines.joinToString("\n")
     }
 }
+
+/** A blank result needs acknowledgment; a close/timeout with no text alone is not completion. */
+internal fun countsAsProcessedAudio(text: String, turnCompleted: Boolean, failed: Boolean): Boolean =
+    !failed && (turnCompleted || text.isNotBlank())
+
+/** Only actual insertion is a committed dictation; clipboard fallback is not. */
+internal fun commitDictation(text: String, insert: (String) -> Boolean, onCommitted: () -> Unit): Boolean {
+    if (text.isBlank() || !insert(text)) return false
+    onCommitted()
+    return true
+}

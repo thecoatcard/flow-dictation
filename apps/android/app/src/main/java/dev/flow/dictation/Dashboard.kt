@@ -20,15 +20,64 @@ data class QuotaInfo(val plan: String, val used: Long, val limit: Long?, val res
 }
 
 /** One product's usage over the last 30 days (Flow, Dictation, Web, Interview). */
-data class ServiceUsage(val label: String, val requests: Long, val today: Long, val failed: Long, val tokens: Long)
+data class ServiceUsage(val label: String, val requests: Long, val today: Long, val failed: Long, val tokens: Long, val countLabel: String = "attempts")
 
 /** Everything the Home and Usage pages draw. Any part can be missing when its request failed. */
 data class DashboardData(
     val quota: QuotaInfo?,
-    val services: List<ServiceUsage>,
+    val services: List<ServiceUsage>?,
     val month: UsageSummaryResponse?,
-    val events: List<UsageEventItem>,
+    val events: List<UsageEventItem>?,
+    val week: UsageWeek,
+    val stale: Set<DashboardFeed> = emptySet(),
+    val monthJustStarted: Boolean = false,
+    val monthStartsAt: Instant? = null,
 )
+
+enum class DashboardFeed { QUOTA, SERVICES, MONTH, HISTORY }
+
+internal fun DashboardData.withCachedUnavailable(cached: DashboardData?): DashboardData {
+    if (cached == null) return this
+    val stale = mutableSetOf<DashboardFeed>()
+    if (quota == null && cached.quota != null) stale.add(DashboardFeed.QUOTA)
+    if (services == null && cached.services != null) stale.add(DashboardFeed.SERVICES)
+    val cachedMonth = cached.month.takeIf { !monthJustStarted && monthStartsAt == cached.monthStartsAt }
+    if (month == null && cachedMonth != null) stale.add(DashboardFeed.MONTH)
+    if (events == null && cached.events != null) stale.add(DashboardFeed.HISTORY)
+    return copy(
+        quota = quota ?: cached.quota,
+        services = services ?: cached.services,
+        month = month ?: cachedMonth,
+        events = events ?: cached.events,
+        week = if (DashboardFeed.HISTORY in stale) cached.week else week,
+        stale = stale,
+    )
+}
+
+data class UsageWeek(val events: List<UsageEventItem>?, val days: List<Pair<LocalDate, Int>>, val complete: Boolean)
+
+internal class DashboardRefreshSequence {
+    private var generation = 0L
+    fun begin() = ++generation
+    fun accepts(request: Long, requestedInstallation: String, currentInstallation: String): Boolean =
+        request == generation && requestedInstallation == currentInstallation
+}
+
+internal data class ReportedTokens(val input: Long?, val output: Long?, val total: Long?) {
+    val known get() = input != null || output != null || total != null
+}
+internal data class TokenCoverage(val observed: ReportedTokens, val estimated: ReportedTokens, val missing: Long?) {
+    val known get() = observed.known || estimated.known
+    val partial get() = known && (missing ?: 0) > 0
+}
+
+internal fun UsageSummaryResponse.tokenCoverage(): TokenCoverage {
+    fun tokens(bucket: UsageBucket) = with(bucket.counters) {
+        ReportedTokens(get("input_tokens")?.takeIf { it >= 0 }, get("output_tokens")?.takeIf { it >= 0 },
+            get("total_tokens")?.takeIf { it >= 0 })
+    }
+    return TokenCoverage(tokens(observed), tokens(estimated), missingEventCount.takeIf { missingBreakdownAvailable })
+}
 
 /** Parsing and arithmetic behind the dashboard. Pure, so it is covered by unit tests. */
 internal object DashboardLogic {
@@ -38,35 +87,30 @@ internal object DashboardLogic {
 
     fun parseQuota(raw: String): QuotaInfo? {
         val o = SimpleJson.parseObject(raw) ?: return null
+        if (!o.containsKey("limit") || (o["limit"] != null && o.num("limit")?.takeIf { it >= 0 } == null)) return null
         return QuotaInfo(
-            plan = (o["plan"] as? String).orEmpty().ifEmpty { "free" },
-            used = o.num("used_today") ?: 0L,
+            plan = (o["plan"] as? String)?.takeIf { it.isNotBlank() } ?: return null,
+            used = o.num("used_today")?.takeIf { it >= 0 } ?: return null,
             limit = o.num("limit"),
             resetInSeconds = o.num("reset_in_seconds"),
         )
     }
 
-    fun parseServices(raw: String): List<ServiceUsage> {
-        val o = SimpleJson.parseObject(raw) ?: return emptyList()
-        val list = o["services"] as? List<*> ?: return emptyList()
-        return list.mapNotNull { entry ->
-            val s = asMap(entry) ?: return@mapNotNull null
+    fun parseServices(raw: String): List<ServiceUsage>? {
+        val o = SimpleJson.parseObject(raw) ?: return null
+        val list = o["services"] as? List<*> ?: return null
+        return list.map { entry ->
+            val s = asMap(entry) ?: return null
             ServiceUsage(
-                label = (s["label"] as? String) ?: (s["service"] as? String) ?: return@mapNotNull null,
-                requests = s.num("requests_window") ?: 0L,
+                label = (s["label"] as? String) ?: (s["service"] as? String) ?: return null,
+                requests = s.num("requests_window")?.takeIf { it >= 0 } ?: return null,
+                countLabel = if (s["quota_scope"] == "daily_account" || s["service"] == "legacy") "requests" else "attempts",
                 today = s.num("requests_today") ?: 0L,
                 failed = s.num("failed") ?: 0L,
                 tokens = (s.num("observed_tokens") ?: 0L) + (s.num("estimated_tokens") ?: 0L),
             )
         }
     }
-
-    /**
-     * The quota endpoint counts only the older web API. Requests from Flow, Dictation, Web and Interview
-     * are counted per app, so today's use is whichever is larger: otherwise the ring stays empty.
-     */
-    fun withGatewayUse(quota: QuotaInfo, services: List<ServiceUsage>): QuotaInfo =
-        quota.copy(used = maxOf(quota.used, services.sumOf { it.today }))
 
     /** Requests per local day for the last [days] days, oldest first, with zero for quiet days. */
     fun dailyCounts(events: List<UsageEventItem>, days: Int, now: Instant, zone: ZoneId): List<Pair<LocalDate, Int>> {
@@ -115,34 +159,60 @@ internal object DashboardLogic {
         "%02d %s, %02d:%02d".format(t.dayOfMonth, t.month.getDisplayName(java.time.format.TextStyle.SHORT, java.util.Locale.ENGLISH), t.hour, t.minute)
     }.getOrDefault(iso.replace('T', ' ').take(16))
 
-    suspend fun load(credentials: GatewayCredentials): DashboardData = coroutineScope {
+    private suspend fun readUsageWeek(credentials: GatewayCredentials, now: Instant, zone: ZoneId): UsageWeek {
+        val cutoff = now.atZone(zone).toLocalDate().minusDays(6).atStartOfDay(zone).toInstant()
+        val included = LinkedHashMap<String, UsageEventItem>()
+        val seenCursors = HashSet<String>()
+        var latest: List<UsageEventItem>? = null
+        var cursor: String? = null
+        var badTimestamp = false
+        fun result(complete: Boolean) = UsageWeek(latest, dailyCounts(included.values.toList(), 7, now, zone), complete && !badTimestamp)
+        fun isSameInstallation() = credentials.tokenProvider?.invoke() != null || credentials.tokenProvider == null
+        repeat(5) { pageIndex ->
+            if (!isSameInstallation()) return UsageWeek(null, emptyList(), false)
+            val page = try { GatewayAuthClient.fetchUsageEvents(credentials, limit = 100, cursor = cursor) }
+            catch (_: IOException) { return result(false) }
+            if (!isSameInstallation()) return UsageWeek(null, emptyList(), false)
+            if (pageIndex == 0) latest = page.events
+            var reachedCutoff = false
+            for ((index, event) in page.events.withIndex()) {
+                val instant = runCatching { Instant.parse(event.occurredAt) }.getOrNull()
+                if (instant == null) { badTimestamp = true; continue }
+                if (instant < cutoff) reachedCutoff = true
+                else if (instant <= now) included.putIfAbsent(event.eventId.ifBlank { "$pageIndex:$index" }, event)
+            }
+            val next = page.nextCursor
+            if (reachedCutoff || next == null) return result(true)
+            if (!seenCursors.add(next)) return result(false)
+            cursor = next
+        }
+        return result(false)
+    }
+
+    fun monthStart(now: Instant, zone: ZoneId): Instant =
+        now.atZone(zone).toLocalDate().withDayOfMonth(1).atStartOfDay(zone).toInstant()
+
+    suspend fun load(credentials: GatewayCredentials, now: Instant = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MILLIS), zone: ZoneId = ZoneId.systemDefault()): DashboardData = coroutineScope {
         suspend fun get(path: String, query: String = ""): String? = try {
             val r = GatewayAuthClient.executeAuthorizedGet(credentials, GatewayProtocol.httpUrl(credentials.baseUrl, path) + query, timeoutMs = 10_000)
             if (r.code in 200..299) r.body else null
         } catch (_: IOException) { null }
 
-        // Use a single clock reading. The gateway rejects ranges longer than 31 days.
-        val now = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MILLIS)
-        val start = now.atZone(java.time.ZoneOffset.UTC).toLocalDate().withDayOfMonth(1)
-            .atStartOfDay(java.time.ZoneOffset.UTC).toInstant()
-        val end = maxOf(now, start.plusMillis(1))
+        // Both local calendar ranges use the same clock and zone; UTC ISO is only the wire format.
+        val start = monthStart(now, zone)
+        val monthJustStarted = !start.isBefore(now)
 
         // The reads are independent. Cancel them together when the dashboard closes.
-        val serviceRead = async { get("/v1/usage/services", "?days=30")?.let(::parseServices).orEmpty() }
+        val serviceRead = async { get("/v1/usage/services", "?days=30")?.let(::parseServices) }
         val quotaRead = async { get("/v1/quota")?.let(::parseQuota) }
-        val eventRead = async {
-            try { GatewayAuthClient.fetchUsageEvents(credentials, limit = 100).events }
-            catch (_: IOException) { emptyList() }
-        }
-        val month = try {
-            GatewayAuthClient.fetchUsageSummary(credentials, start.toString(), end.toString())
-        } catch (error: IOException) {
-            // Keep partial data when available. Reuse this failure instead of issuing a fifth call.
-            if (quotaRead.await() == null && serviceRead.await().isEmpty() && eventRead.await().isEmpty()) throw error
+        val eventRead = async { readUsageWeek(credentials, now, zone) }
+        val month = if (monthJustStarted) null else try {
+            GatewayAuthClient.fetchUsageSummary(credentials, start.toString(), now.toString())
+        } catch (_: IOException) {
             null
         }
         val services = serviceRead.await()
-        DashboardData(quotaRead.await()?.let { withGatewayUse(it, services) }, services, month, eventRead.await())
+        DashboardData(quotaRead.await(), services, month, eventRead.await().events, eventRead.await(), monthJustStarted = monthJustStarted, monthStartsAt = start)
     }
 }
 

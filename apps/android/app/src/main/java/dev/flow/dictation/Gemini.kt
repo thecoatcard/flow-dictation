@@ -276,7 +276,7 @@ object GatewayAuthClient {
             timeoutMs,
         )
         if (first.code != 401) return first
-        val refreshed = refreshCredentials(credentials) ?: return first
+        val refreshed = refreshCredentials(credentials)?.takeIf { it.installationId == credentials.installationId } ?: return first
         return executeHttp(
             Request.Builder()
                 .url(url)
@@ -310,7 +310,10 @@ class GeminiLiveTranscriber(
     private val lock = Any()
     private val finals = StringBuilder()
     private var interim = ""
-    private var failure = false
+    @Volatile private var failure = false
+    @Volatile private var turnCompleted = false
+    var lastFinishWasProcessed = false
+        private set
     private var failureMessage: String? = null
     private var socket: WebSocket? = null
     @Volatile private var socketOpened = false
@@ -338,6 +341,8 @@ class GeminiLiveTranscriber(
         cleaned = null
         synchronized(lock) { finals.clear(); interim = "" }
         failure = false
+        turnCompleted = false
+        lastFinishWasProcessed = false
         failureMessage = null
         socketOpened = false
         val setupStart = SystemClock.elapsedRealtime()
@@ -545,6 +550,7 @@ class GeminiLiveTranscriber(
                 }
             }
             LiveServerFrame.TurnComplete -> {
+                turnCompleted = true
                 if (!doneNow.isCompleted) doneNow.complete(Unit)
             }
             LiveServerFrame.CleanupStarted -> cleanupStarted = true
@@ -640,6 +646,7 @@ class GeminiLiveTranscriber(
         }
         val text = synchronized(lock) { (finals.toString() + interim).trim() }
         Log.i("FlowTiming", "live_finish_ms=${SystemClock.elapsedRealtime() - start} cleaned=${cleaned != null}")
+        lastFinishWasProcessed = countsAsProcessedAudio(text, turnCompleted, failure)
         close()
         if (text.isEmpty() && failure) throw IOException(failureMessage ?: "Transcription failed.")
         return text

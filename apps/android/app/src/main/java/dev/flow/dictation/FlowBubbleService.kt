@@ -39,6 +39,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -612,9 +613,12 @@ class FlowBubbleService : Service() {
                 val preferences = if (noField) null else settings.snapshot(destination?.packageName)
                 val transcript = transcribe(live, streamCredentials, preferences?.let(DictationPipeline::cleanupSystemFor))
                 live = session
+                coroutineContext.ensureActive()
+                if (live?.lastFinishWasProcessed == true) {
+                    settings.recordProcessedAudio(audioBytes.get() / 32_000.0) // 16 kHz, 16-bit mono
+                }
                 val serverCleaned = live?.cleaned
                 if (transcript.isBlank()) { showStatus("No speech heard"); return@launch }
-                settings.recordUsage(audioBytes.get() / 32_000.0) // 16 kHz, 16-bit mono
                 // The mic never heard anything speech-like, so whatever the model wrote is made up from noise.
                 if (meter.rejects(transcript)) { showStatus("No speech heard"); return@launch }
                 val credentials = settings.gatewayCredentials()
@@ -673,8 +677,10 @@ class FlowBubbleService : Service() {
                         } else {
                             if (settings.keepHistory)
                                 HistoryStore.get(this@FlowBubbleService).add(result.text, destination?.packageName.orEmpty())
-                            if (destination != null &&
-                                FlowAccessibilityService.active?.insert(destination, result.text) == true) {
+                            val committed = commitDictation(result.text, insert = { text ->
+                                destination != null && FlowAccessibilityService.active?.insert(destination, text) == true
+                            }, onCommitted = settings::recordInsertedDictation)
+                            if (committed) {
                                 lastTarget = destination
                                 lastInserted = result.text
                                 lastInsertedAt = System.currentTimeMillis()
